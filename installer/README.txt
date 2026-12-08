@@ -3,17 +3,22 @@ Steam Link Full Colour
 Full-colour HEVC for Steam Link VR on the Steam Frame: 4:2:2 (default) or 4:4:4 instead of 4:2:0. The Frame's video
 decoder only does 4:2:0, so the colour travels inside a taller 4:2:0 picture and the headset rebuilds it.
 
-Needs on the headset: the Steam Link Pyrowave Frame package, 1.1.0 or newer, installed with full colour
-(./install.sh --full-colour), then a Frame reboot. Pyrowave's PC part must be OFF while this driver runs (both
-hook the same encoder).
-
-Install:
+Install
  1. Close SteamVR.
- 2. Turn Pyrowave's PC part off: an empty file %TEMP%\slp_driver_disabled (delete it to turn Pyrowave back on).
- 3. Run Install.cmd.
- 4. Optional: copy settings.example.txt to %LOCALAPPDATA%\SteamLinkFullColour\settings.txt (mode=444 etc.).
+ 2. If Steam Link Pyrowave's PC part is installed, turn it off (both hook the same encoder): create an empty file
+    %TEMP%\slp_driver_disabled (delete it to turn Pyrowave back on).
+ 3. Run Install.cmd. It installs to %LOCALAPPDATA%\Programs\SteamLinkFullColour, adds "Steam Link Full Colour" to the
+    Start menu and opens the app.
+ 4. Headset part, once: turn SSH on on the Frame (Desktop Mode, Konsole: "passwd", then
+    "sudo systemctl enable --now sshd"), then in the app open Headset > Install or update on the Frame (or run
+    Install-Frame.cmd). You type the Frame password yourself; it is never stored. Reboot the Frame when asked.
+    Without SSH: copy frame\SteamLinkPyrowave-Frame-<version>.tar.gz to the Frame, extract it in Desktop Mode and run
+    ./install.sh --full-colour in that folder.
  5. Stream to the Frame as usual (HEVC).
 
-Logs: PC %LOCALAPPDATA%\SteamLinkFullColour\logs\slfc.log; headset: the layer's vrlink and vrcompositor logs
-("HEVC FULL COLOUR" lines).
-Undo: Uninstall.cmd (or %TEMP%\slfc_off to turn it off without uninstalling).
+The headset part is Steam Link Pyrowave's Frame package (same author), shipped unchanged. It lives in your home folder
+on the Frame (~/.local/lib/slp and one Vulkan layer file); nothing in SteamOS or SteamVR is changed.
+
+Settings: the app, or %LOCALAPPDATA%\SteamLinkFullColour\settings.txt (settings.example.txt documents every line).
+Logs: PC %LOCALAPPDATA%\SteamLinkFullColour\logs\slfc.log; headset /tmp/slp_layer/ ("HEVC FULL COLOUR" lines).
+Undo: Settings > Apps or Uninstall.cmd; Headset > Remove from the Frame in the app for the headset part.
