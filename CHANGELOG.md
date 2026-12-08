@@ -6,7 +6,8 @@
   being loaded) and the latency from Steam Link's own timing captures. The **headset part ships in the package**:
   Steam Link Pyrowave's Frame package (the version in `HEADSET_VERSION`, unchanged), installed on the Frame from the
   app (or `Install-Frame.cmd`) over SSH with full colour on, and attached to each release for installing on the
-  headset itself. The installer adds a Start menu shortcut and a Settings > Apps entry. **4:4:4 Foveated (`444f`) is
+  headset itself. The first headset install sets up an SSH sign-in key for the PC, so later updates need no password
+  (Remove takes it off the Frame again). The installer adds a Start menu shortcut and a Settings > Apps entry. **4:4:4 Foveated (`444f`) is
   now the default** (was 4:2:2); a `mode` line in an existing settings.txt is kept. It needs the headset part 1.2.0 or
   newer (1.0.0 ships 1.2.2, whose full colour rebuild no longer adds to Steam Link's decode time: full colour costs about
   2 ms instead of 3–5): update the headset from the app's Headset page.
