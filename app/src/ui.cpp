@@ -59,8 +59,8 @@ const RowDef kRows[] = {
      "A quick quarter-size first look at each frame before encoding it: better bit allocation, but more encode "
      "time (more with the taller full colour picture). Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq", "NVENC adaptive quantisation",
-     "NVENC's own adaptive quality. Adds encode time; use this or Adaptive quality on the Picture page, not "
-     "both. Next stream start.", true, 0, 1, 1, Fmt::Int},
+     "NVENC's own adaptive quality. Adds encode time; use this or Adaptive quality above, not both. Next "
+     "stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq_strength", "NVENC AQ strength", "1 to 15; Auto lets NVENC choose.", false, 0, 15, 1, Fmt::Auto0},
 };
 
@@ -73,7 +73,7 @@ const RowDef *row_def(const std::string &key)
 
 struct SectionDef { const char *id, *nav, *title; };
 const SectionDef kSections[] = {
-    {"picture", "Picture", "Picture"},
+    {"picture", "Stream", "Stream"},
     {"headset", "Headset", "Headset part"},
     {"advanced", "Advanced", "Advanced"},
 };
@@ -83,32 +83,39 @@ struct CardDef {
     std::vector<const char *> keys;
 };
 const std::vector<CardDef> kCards = {
-    {"picture", "Fine tuning", "These apply live. The defaults are a good place to stay.",
-     {"luma_adjust", "colour_qp", "adaptive", "adaptive_strength"}},
-    {"advanced", "Steam Link pacing",
-     "The same optional changes Steam Link Pyrowave offers, made in memory while Steam Link runs. If another tool already changes Steam Link's "
-     "pacing, set these in one place only.",
+    {"picture", "Quality", "Optional, all off by default. Adaptive quality is the one to try first: it costs almost no time.",
+     {"adaptive", "two_pass", "aq", "aq_strength"}},
+    {"picture", "Smoothness",
+     "Optional changes to Steam Link's own pacing, the same ones Steam Link Pyrowave offers, made in memory "
+     "while Steam Link runs. If another tool already changes Steam Link's pacing, set these in one place only.",
      {"faster_recovery", "no_slow_reset"}},
+    {"advanced", "Colour fine tuning", "Live. The defaults are a good place to stay.",
+     {"luma_adjust", "colour_qp", "adaptive_strength"}},
     {"advanced", "Encoder",
      "Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade "
      "latency for quality. The latency tests in the README show how to check each one.",
-     {"gpu_priority", "preset", "tuning", "two_pass", "aq", "aq_strength"}},
+     {"gpu_priority", "preset", "tuning"}},
 };
 
-struct ModeDef { int value; const char *id, *label, *desc; };
+struct ModeDef { int value; const char *id, *label, *desc; bool rec; };
 const ModeDef kModes[] = {
-    {1, "422", "4:2:2",
-     "Twice the colour detail of a normal stream, everywhere. The tested default: the best balance of sharpness, "
-     "bitrate and latency."},
-    {4, "444f", "4:4:4 where you look",
-     "Full colour detail in the sharp area around your gaze, normal colour in the periphery. Most of 4:4:4's "
-     "sharpness for less bitrate and headset power."},
-    {3, "444", "4:4:4",
-     "Full colour detail everywhere. Sharpest coloured text and edges; the most bitrate and headset decode work. "
-     "Needs a stream at most 1024 wide; wider streams use 4:2:2."},
     {-1, "off", "Off",
-     "Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched."},
+     "Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched.", false},
+    {1, "422", "4:2:2",
+     "Twice the colour detail of a normal stream, everywhere.", false},
+    {4, "444f", "4:4:4 Foveated",
+     "Recommended. Full colour detail in the sharp area where you look, Steam Link's normal colour around it. The "
+     "same colour where it counts as 4:4:4, for less bitrate and headset work.", true},
+    {3, "444", "4:4:4",
+     "Full colour detail everywhere, for the most bitrate and headset work. Needs a stream at most 1024 wide; wider "
+     "streams use 4:2:2.", false},
 };
+
+// the driver's log names ("4:4:4 in the gaze insets") in the app's terms
+std::string mode_label(const std::string &m)
+{
+    return m.find("gaze insets") != std::string::npos ? "4:4:4 Foveated" : m;
+}
 
 std::string fmt(const char *f, double v)
 {
@@ -142,7 +149,7 @@ struct Card {
 };
 struct Item {
     Rml::String id, label;
-    bool on = false;
+    bool on = false, rec = false;
 };
 struct Stat {
     Rml::String label, value, unit, note;
@@ -218,7 +225,7 @@ struct App::Impl {
         modes.clear();
         for (const ModeDef &m : kModes) {
             bool on = std::fabs(mode - m.value) < 0.5;
-            modes.push_back({m.id, m.label, on});
+            modes.push_back({m.id, m.label, on, m.rec});
             if (on) mode_desc = m.desc;
         }
         cards.clear();
@@ -243,7 +250,7 @@ struct App::Impl {
         stats.push_back({"Headset decode", capture.valid ? fmt("%.1f", capture.decode_ms) : dash, capture.valid ? "ms" : "",
                          "incl. the colour rebuild", false});
         stats.push_back({"Stream", status.width ? fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height) : dash,
-                         "", status.live && !status.mode.empty() ? status.mode : "Steam Link's picture size", false});
+                         "", status.live && !status.mode.empty() ? mode_label(status.mode) : "Steam Link's picture size", false});
         latency_line = capture.valid ? std::string("Steam Link timing capture, ") + capture.when +
                                            fmt(" (medians): PC %.1f ms", capture.pc_ms) + fmt(" \xC2\xB7 network %.1f", capture.net_ms) +
                                            fmt(" \xC2\xB7 headset decode %.1f", capture.decode_ms) +
@@ -262,7 +269,7 @@ struct App::Impl {
         notice = status.notice;
         footer_title = streaming ? "Streaming" : status.log_found ? "Not streaming" : "Driver not started yet";
         footer_sub = streaming ? (status.mode.empty() ? std::string("Settings apply within a second.")
-                                                        : status.mode + ". Settings apply within a second.")
+                                                        : mode_label(status.mode) + ". Settings apply within a second.")
                                  : "Settings are saved and apply when a stream starts.";
 
         // headset part
@@ -368,6 +375,7 @@ struct App::Impl {
             h.RegisterMember("id", &Item::id);
             h.RegisterMember("label", &Item::label);
             h.RegisterMember("on", &Item::on);
+            h.RegisterMember("rec", &Item::rec);
         }
         c.RegisterArray<std::vector<Item>>();
         if (auto h = c.RegisterStruct<Stat>()) {

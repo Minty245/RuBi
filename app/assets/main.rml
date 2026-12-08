@@ -59,8 +59,16 @@
 		.rbtn:hover { color: #ededf2; background-color: #22222d; }
 		.rbtn.mine { color: #ffb3d4; border-color: #ff7eb659; background-color: #ff7eb614; }
 
-		#modes .segs { margin: 2dp 20dp 12dp 20dp; }
+		#modes .segrow { display: flex; flex-direction: row; margin: 2dp 20dp 12dp 20dp; }
+		#modes .segs { flex: 0 0 auto; }
+		.seg { display: flex; flex-direction: row; align-items: center; }
 		.seg.on { background-color: #4fe0c8; color: #0b0b0f; }
+		/* the recommended mode: pink text and a pink dot; selected, it keeps the dot */
+		.seg.rec { color: #ff9cc8; }
+		.seg.rec:hover { color: #ffb3d4; }
+		.seg.rec.on { color: #0b0b0f; }
+		.recdot { width: 6dp; height: 6dp; border-radius: 3dp; background-color: #ff7eb6; margin-left: 8dp; }
+		.seg.on .recdot { background-color: #0b0b0f; }
 		#modes .desc { font-size: 13dp; color: #a3a3b2; line-height: 20dp; padding: 0 20dp 18dp 20dp; }
 		.actions { margin-bottom: 18dp; }
 		.btn.primary { background-color: #4fe0c8; color: #0b0b0f; border-color: #4fe0c8; }
@@ -99,7 +107,7 @@
 			<div class="error" data-if="error != ''" style="margin-bottom: 12dp;">{{error}}</div>
 			<div class="warn" data-if="warning != ''">{{warning}}</div>
 
-			<!-- Picture -->
+			<!-- Stream -->
 			<div data-if="section == 'picture'">
 				<div id="stats">
 					<div class="stat" data-for="s, i : stats" data-class-accent="s.accent" data-class-last="i == stats.size - 1">
@@ -116,8 +124,13 @@
 						<h2>Colour</h2>
 						<div class="sub">Switches within a second, while streaming. Needs the headset part (Headset page).</div>
 					</div>
-					<div class="segs">
-						<div class="seg" data-for="m : modes" data-class-on="m.on" data-event-click="mode(m.id)">{{m.label}}</div>
+					<div class="segrow">
+						<div class="segs">
+							<div class="seg" data-for="m : modes" data-class-on="m.on" data-class-rec="m.rec" data-event-click="mode(m.id)">
+								<span>{{m.label}}</span><span class="recdot" data-if="m.rec"/>
+							</div>
+						</div>
+						<div class="grow"/>
 					</div>
 					<div class="desc">{{mode_desc}}</div>
 				</div>

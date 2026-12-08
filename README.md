@@ -13,8 +13,8 @@ networking, pacing and bitrate setting. It is still HEVC, encoded by Steam Link'
 **What you get**
 
 - 4:4:4 or 4:2:2 colour from Steam Link's HEVC stream, switchable live.
-- 4:4:4 only where you look (`444f`, new in 0.4.0): full colour in Steam Link's sharp gaze insets, Steam Link's own
-  4:2:0 around them. The same colour where it counts, for a picture 1.5x tall instead of 2x.
+- **4:4:4 Foveated** (`444f`, new in 0.4.0, the recommended mode): full colour in Steam Link's sharp gaze insets,
+  Steam Link's own 4:2:0 around them. The same colour where it counts, for a picture 1.5x tall instead of 2x.
 - Colour handled the way Steam Link handles it: its colour filter and luma adjustment, so thin coloured detail keeps
   its brightness.
 - Steam Link's foveation applied to the colour too (the bits still go where you look).
@@ -91,17 +91,19 @@ The app (Start menu > **Steam Link Full Colour**) has every setting, shows what 
 from Steam Link's own timing captures. It saves to `%LOCALAPPDATA%\SteamLinkFullColour\settings.txt`, which you can
 also edit by hand (`settings.example.txt` documents every line). Changes apply within a second unless noted.
 
-- `mode` (the app's **Colour** choice): `422` (default), `444`, `444f`, or `off` (Steam Link's own 4:2:0 stream). 4:4:4 needs a stream whose width and
+- `mode` (the app's **Colour** choice): `off` (Steam Link's own 4:2:0 stream), `422` (default), `444f` (**4:4:4
+  Foveated**, recommended) or `444`. 4:4:4 needs a stream whose width and
   height are multiples of 64, with the doubled height at most 8192 (the Frame's decoder limit); otherwise
   that stream uses 4:2:2.
 - `mode=444f`: 4:4:4 only in the sharp area you're looking at (Steam Link's gaze insets), with Steam Link's own
   4:2:0 around it. The picture is 1.5x tall instead of 2x, so there's less to encode and send. Needs the headset
   part 1.2.0 or newer (the one shipped since 0.6.0; older ones show a scrambled picture). A stream
   whose width isn't a multiple of 64, or that isn't Steam Link's usual four stacked views, uses 4:4:4.
+- `luma_adjust`, `colour_qp` and `adaptive_strength` are in the app under Advanced > Colour fine tuning.
 - `luma_adjust`: `1` (default) keeps the brightness of thin coloured detail exact in 4:2:2.
 - `colour_qp`: a quality offset for the colour; positive spends fewer bits on colour, negative more.
 
-### Optional: picture quality (all off by default)
+### Optional: picture quality (all off by default; app: Stream > Quality)
 
 - `adaptive`: `1` turns on SLFC's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
   busy, detailed areas fewer, where the errors are hidden. It does the job of NVENC's `aq` in a small GPU pass instead
@@ -111,7 +113,7 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 - `aq`: `1` turns on NVENC's spatial adaptive quantisation; `aq_strength` is `1`–`15` (`0` = NVENC's default).
 - Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start.
 
-### Optional: encoder latency experiments (0.6.0, all off by default)
+### Optional: encoder latency experiments (0.6.0, all off by default; app: Advanced > Encoder)
 
 At each stream start, `slfc.log` lists Steam Link's own encoder settings (`Steam Link's encoder: preset ..., tuning
 ...`). Compare the Enc band in Steam Link's debug graph with each option on and off.
@@ -125,7 +127,7 @@ At each stream start, `slfc.log` lists Steam Link's own encoder settings (`Steam
   refuse values above 0; the log says so.
 - If NVENC refuses a preset or tuning, that stream runs with Steam Link's own settings (logged).
 
-### Optional: Steam Link pacing (all off by default)
+### Optional: Steam Link pacing (all off by default; app: Stream > Smoothness)
 
 If another tool already changes Steam Link's pacing, turn each one on in one place only.
 
@@ -141,7 +143,7 @@ If another tool already changes Steam Link's pacing, turn each one on in one pla
 To see what full colour costs on your own setup, compare modes in the same spot of the same game, a minute or so
 each, with nothing else changed:
 
-- **The app's Picture page** shows the stream latency (from the game's frame to the decoded picture on the Frame,
+- **The app's Stream page** shows the stream latency (from the game's frame to the decoded picture on the Frame,
   the same span as the debug graph's total) and the Frame's decode time, from Steam Link's own timing captures. Steam
   Link writes one now and then during a stream (`vrlink_aftm_*.csv` in Steam's `logs` folder); the time of the last
   one is shown, so wait for a new one after switching. The line under the figures also gives Steam Link's predicted
