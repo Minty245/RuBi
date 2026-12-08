@@ -1,7 +1,8 @@
 Steam Link Full Colour
 
-Full-colour HEVC for Steam Link VR on the Steam Frame: 4:2:2 (default) or 4:4:4 instead of 4:2:0. The Frame's video
-decoder only does 4:2:0, so the colour travels inside a taller 4:2:0 picture and the headset rebuilds it.
+Full-colour HEVC for Steam Link VR on the Steam Frame: 4:4:4 where you look (the default), 4:2:2 or 4:4:4 instead
+of 4:2:0. The Frame's video decoder only does 4:2:0, so the colour travels inside a taller 4:2:0 picture and the
+headset rebuilds it.
 
 Install
  1. Close SteamVR.

@@ -126,7 +126,7 @@ static const char *mode_name(int m)
 	return m == kMode444f ? "4:4:4 in the gaze insets" : m == kMode444 ? "4:4:4" : m == kMode422 ? "4:2:2" : m == kModeCopy ? "copy" : "off";
 }
 struct Settings {
-	int mode = kMode422; int luma_adjust = 1; int colour_qp = 0;
+	int mode = kMode444f; int luma_adjust = 1; int colour_qp = 0;   // 0.6.0: 444f by default (was 422)
 	int faster_recovery = 0, no_slow_reset = 0, two_pass = 0, aq = 0, aq_strength = 0;
 	int adaptive = 0; float adaptive_strength = 1.0f;
 	int preset = 0, tuning = 0, gpu_priority = 0;

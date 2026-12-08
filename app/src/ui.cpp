@@ -104,11 +104,12 @@ const ModeDef kModes[] = {
     {1, "422", "4:2:2",
      "Twice the colour detail of a normal stream, everywhere.", false},
     {4, "444f", "4:4:4 Foveated",
-     "Recommended. Full colour detail in the sharp area where you look, Steam Link's normal colour around it. The "
-     "same colour where it counts as 4:4:4, for less bitrate and headset work.", true},
+     "Recommended, and the default. Full colour detail in the sharp area where you look, Steam Link's normal colour "
+     "around it. The same colour where it counts as 4:4:4, for less bitrate and headset work. Streams up to 1344 wide; "
+     "wider ones use 4:2:2.", true},
     {3, "444", "4:4:4",
-     "Full colour detail everywhere, for the most bitrate and headset work. Needs a stream at most 1024 wide; wider "
-     "streams use 4:2:2.", false},
+     "Full colour detail everywhere, for the most bitrate and headset work. Streams up to 1024 wide; wider ones use "
+     "4:2:2.", false},
 };
 
 // the driver's log names ("4:4:4 in the gaze insets") in the app's terms

@@ -27,7 +27,7 @@ namespace {
 // The driver's settings (pc/driver/slfc.cpp) with its defaults, in the order the file is written.
 struct Def { const char *key; double value; const char *comment; };
 const Def kDefaults[] = {
-    {"mode", 1, "422 | 444 | 444f (4:4:4 where you look) | off"},
+    {"mode", 4, "off | 422 | 444f (4:4:4 Foveated, the default) | 444"},
     {"luma_adjust", 1, "4:2:2 only: corrects brightness for the headset's colour reconstruction"},
     {"colour_qp", 0, "quality offset for the packed colour (-10..20; positive = fewer bits for colour)"},
     {"adaptive", 0, "SLFC's own adaptive quantisation (live)"},

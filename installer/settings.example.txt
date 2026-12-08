@@ -1,10 +1,11 @@
 # Steam Link Full Colour settings. The app writes them; by hand: %LOCALAPPDATA%\SteamLinkFullColour\settings.txt. Changes apply within a second.
-# mode: 422 (default), 444, or off (Steam Link's own 4:2:0 stream). 4:4:4 doubles the picture height, so it needs a
-#   stream at most 1024 wide (the headset decodes up to 8192 tall); wider streams use 4:2:2 automatically.
-# 444f: 4:4:4 only in the two gaze insets (where you look), Steam Link's own 4:2:0 in the wide views. The picture is
-#   1.5x tall instead of 2x: less to encode and send, the same colour where you look.
+# mode: 444f (default), 422, 444, or off (Steam Link's own 4:2:0 stream).
+# 444f (4:4:4 Foveated): 4:4:4 only in the two gaze insets (where you look), Steam Link's own 4:2:0 in the wide views.
+#   The picture is 1.5x tall: less to encode and send than 444, the same colour where you look. Streams up to 1344
+#   wide (the headset decodes up to 8192 tall); wider ones use 4:2:2.
+# 444: 4:4:4 everywhere. The picture is 2x tall, so streams up to 1024 wide; wider ones use 4:2:2.
 #   Needs the headset part 1.2.0 or newer (shipped with 0.6.0; older ones show a scrambled picture).
-mode=422
+mode=444f
 # luma_adjust: 1 (default) keeps the brightness of thin coloured detail exact with 4:2:2 (Steam Link does the same for 4:2:0)
 luma_adjust=1
 # colour_qp: QP offset for the packed colour planes; positive = fewer bits for colour (e.g. 2), negative = more

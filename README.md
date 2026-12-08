@@ -91,14 +91,16 @@ The app (Start menu > **Steam Link Full Colour**) has every setting, shows what 
 from Steam Link's own timing captures. It saves to `%LOCALAPPDATA%\SteamLinkFullColour\settings.txt`, which you can
 also edit by hand (`settings.example.txt` documents every line). Changes apply within a second unless noted.
 
-- `mode` (the app's **Colour** choice): `off` (Steam Link's own 4:2:0 stream), `422` (default), `444f` (**4:4:4
-  Foveated**, recommended) or `444`. 4:4:4 needs a stream whose width and
-  height are multiples of 64, with the doubled height at most 8192 (the Frame's decoder limit); otherwise
-  that stream uses 4:2:2.
+- `mode` (the app's **Colour** choice): `off` (Steam Link's own 4:2:0 stream), `422`, `444f` (**4:4:4 Foveated**,
+  recommended and the default since 0.6.0) or `444`. The taller picture has to fit the Frame's decoder (8192 tall):
+  `444f` (1.5x tall) handles streams up to 1344 wide and `444` (2x tall) up to 1024 wide, both in multiples of 64.
+  Wider streams use 4:2:2.
 - `mode=444f`: 4:4:4 only in the sharp area you're looking at (Steam Link's gaze insets), with Steam Link's own
-  4:2:0 around it. The picture is 1.5x tall instead of 2x, so there's less to encode and send. Needs the headset
+  4:2:0 around it. The picture is 1.5x tall instead of 2x, so there's less to encode and send, and it fits wider
+  streams. Needs the headset
   part 1.2.0 or newer (the one shipped since 0.6.0; older ones show a scrambled picture). A stream
-  whose width isn't a multiple of 64, or that isn't Steam Link's usual four stacked views, uses 4:4:4.
+  whose width isn't a multiple of 64, or that isn't Steam Link's usual four stacked views, uses 4:4:4 (or 4:2:2 if
+  it's too wide for that).
 - `luma_adjust`, `colour_qp` and `adaptive_strength` are in the app under Advanced > Colour fine tuning.
 - `luma_adjust`: `1` (default) keeps the brightness of thin coloured detail exact in 4:2:2.
 - `colour_qp`: a quality offset for the colour; positive spends fewer bits on colour, negative more.
