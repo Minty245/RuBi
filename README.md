@@ -24,15 +24,22 @@ networking, pacing and bitrate setting. It is still HEVC, encoded by Steam Link'
   two-pass and AQ, encoder preset/tuning/GPU-priority experiments, and two in-memory Steam Link pacing switches
   (faster recovery after a hitch, no encoder reset on a slow frame).
 
-**Costs** (measured with 4:4:4 Foveated against Off in Steam Link's debug graph, VRChat, Steam Frame at 144 Hz,
-832 wide, 10-bit; one PC)
+**Costs** (Steam Link's debug graph and the Frame's battery reading; VRChat, Steam Frame at 144 Hz, 832 wide, 10-bit,
+one PC; luma adjustment, adaptive quality and both pacing switches on, encoder settings stock)
 
-- Latency: about 2 ms more than stock HEVC (24.5 ms total against 22.4 ms in one scene). Encoding the taller picture
-  adds about 0.6 ms, sending it 0.3–0.5 ms, and the Frame's decode about 1 ms. The colour rebuild on the headset runs
-  alongside Steam Link's own wait before showing each frame, so it barely counts (since headset part 1.2.2; before
-  that, full colour cost 3–5 ms). `444f` and `444` measured the same; `444f`'s gain is bitrate and headset power.
-- Battery: the headset rebuilds each picture on its GPU, about 12-13 W against 9-10 W for stock HEVC (measured over
-  Wi-Fi; the real difference may be smaller, measurements to follow).
+| | Off | 4:2:2 | 4:4:4 Foveated | 4:4:4 |
+|---|---|---|---|---|
+| Total latency (debug graph) | 24.0 ms | 26.7 ms | 26.0 ms | 26.0 ms |
+| Encode | 1.6 ms | 2.8 ms | 2.2 ms | 2.7 ms |
+| Frame decode | 3.7 ms | 4.9 ms | 5.1 ms | 4.8 ms |
+
+- Latency: about 2 to 2.5 ms more than Off in every full colour mode, mostly from encoding the taller picture
+  (4:4:4 Foveated encodes fastest) and from decoding it on the Frame. Sending it changed by less than the run-to-run
+  noise. Steam Link's latency target (the debug graph's green line) stayed at about 31 ms in all four modes. Since
+  headset part 1.2.2 the colour rebuild runs during Steam Link's own wait before each frame is shown; before that,
+  full colour cost 3 to 5 ms.
+- Battery: 4:4:4 Foveated drew about 1.4 W more than Off (30 s each, same session). With Off the Frame's GPU stays at
+  its lowest clock, as with stock HEVC; the rebuild lifts it a step or two.
 - The taller picture needs more bits for the same detail; a higher Steam Link bandwidth target helps.
 - Your results depend on the PC, the game, the network and the bitrate. [Measuring it yourself](#measuring-it-yourself)
   shows how to check on your setup.
