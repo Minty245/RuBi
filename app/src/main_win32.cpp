@@ -8,6 +8,7 @@
 #include <RmlUi/Core.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cmath>
@@ -84,6 +85,19 @@ std::string app_version()
     std::getline(f, v);
     while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
     return v.empty() ? "(dev)" : v;
+}
+
+bool steamvr_running()
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return true;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe))
+        found = _wcsicmp(pe.szExeFile, L"vrserver.exe") == 0;
+    CloseHandle(snap);
+    return found;
 }
 
 // Opens the headset installer in its own console window: it asks for the Frame's address, and ssh asks for the
@@ -273,6 +287,7 @@ int run_desktop(HINSTANCE inst, const std::string &show)
     slfc::PlatformHooks hooks;
     hooks.open_path = open_path;
     hooks.run_headset = run_headset;
+    hooks.steamvr_running = steamvr_running;
     hooks.install_dir = install_dir().u8string();
     hooks.version = app_version();
     {

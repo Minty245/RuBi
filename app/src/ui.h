@@ -13,6 +13,7 @@ namespace slfc {
 struct PlatformHooks {
     std::function<void(const std::string &)> open_path;        // open a file or folder in Explorer
     std::function<void(const std::string &)> run_headset;      // "install" / "uninstall": opens the headset installer
+    std::function<bool()> steamvr_running;                    // vrserver.exe is running (nullptr: assume yes)
     std::string install_dir;                                    // where the app is installed (frame\ sits next to app\)
     std::string version;
 };

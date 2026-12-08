@@ -140,7 +140,9 @@ each, with nothing else changed:
 
 - **The app's Picture page** shows the total latency (render to photon) and the Frame decode time from Steam Link's
   own timing captures. Steam Link writes one now and then during a stream (`vrlink_aftm_*.csv` in Steam's `logs`
-  folder); the time of the last one is shown, so wait for a new one after switching.
+  folder); the time of the last one is shown, so wait for a new one after switching. Its total runs up to the time
+  the Frame predicts the picture is shown, so it is larger than the debug graph's total; compare it between modes,
+  not with the graph.
 - **Steam Link's debug graph** shows the encode, network and decode bands live.
 - The app also shows SLFC's own share of each encode (usually well under 1 ms).
 

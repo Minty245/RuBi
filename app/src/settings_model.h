@@ -44,7 +44,7 @@ private:
 // What the driver's log (logs\slfc.log) says about the current session.
 struct Status {
     bool log_found = false;
-    bool live = false;               // a 10 s summary line in the last ~25 s
+    bool live = false;               // the encoder is open: a stream started and "encoder destroyed" hasn't followed
     std::string driver_version;      // from "driver X loaded"
     std::string mode;                // "4:4:4 in the gaze insets", "4:2:2", ... (last summary or reconfigure line)
     int width = 0, height = 0, packed_height = 0;

@@ -162,7 +162,7 @@ struct App::Impl {
     std::filesystem::path steam_logs = steam_logs_dir();
     std::string bundled;
     double next_status = 0, next_poll = 0;
-    bool in_update = false, visible_change = true;
+    bool in_update = false, visible_change = true, vr_up = true;
     Rml::ElementDocument *doc = nullptr;
     Rml::DataModelHandle model;
     std::map<std::string, double> mine;
@@ -230,7 +230,8 @@ struct App::Impl {
         }
 
         const char *dash = "\xE2\x80\x94";
-        streaming = status.live;
+        streaming = status.live && vr_up;
+        if (!streaming) status.live = false;   // the stats below follow
         stats.clear();
         stats.push_back({"Total latency", capture.valid ? fmt("%.1f", capture.total_ms) : dash, capture.valid ? "ms" : "",
                          capture.valid ? "render to photon \xC2\xB7 " + capture.when : "after Steam Link's next timing capture", true});
@@ -256,8 +257,8 @@ struct App::Impl {
             warning = "Steam Link Pyrowave is also installed and loaded, so Full Colour is staying out of the way. "
                       "Use one or the other: disable one of them in SteamVR's Startup / Shutdown > Manage Add-ons.";
         notice = status.notice;
-        footer_title = status.live ? "Streaming" : status.log_found ? "Not streaming" : "Driver not started yet";
-        footer_sub = status.live ? (status.mode.empty() ? std::string("Settings apply within a second.")
+        footer_title = streaming ? "Streaming" : status.log_found ? "Not streaming" : "Driver not started yet";
+        footer_sub = streaming ? (status.mode.empty() ? std::string("Settings apply within a second.")
                                                         : status.mode + ". Settings apply within a second.")
                                  : "Settings are saved and apply when a stream starts.";
 
@@ -442,6 +443,7 @@ bool App::load_fonts(const std::string &assets_dir)
 App::App(Rml::Context *ctx, const std::string &assets_dir, PlatformHooks hooks) : d(new Impl(ctx, std::move(hooks)))
 {
     d->status = read_status(d->dir);
+    d->vr_up = d->hooks.steamvr_running ? d->hooks.steamvr_running() : true;
     d->refresh_files();
     read_latest_capture(d->steam_logs, d->capture);
     d->rebuild();
@@ -477,12 +479,14 @@ bool App::tick()
         HeadsetState hs = d->headset;
         std::string b = d->bundled;
         d->refresh_files();
-        bool changed = d->capture.file != before || s.live != d->status.live || s.mode != d->status.mode ||
+        bool vr = d->hooks.steamvr_running ? d->hooks.steamvr_running() : true;
+        bool changed = vr != d->vr_up || d->capture.file != before || s.live != d->status.live || s.mode != d->status.mode ||
                        std::fabs(s.our_ms - d->status.our_ms) > 0.005 || s.width != d->status.width ||
                        s.notice != d->status.notice || s.pyrowave_conflict != d->status.pyrowave_conflict ||
                        s.log_found != d->status.log_found || s.driver_version != d->status.driver_version ||
                        hs.version != d->headset.version || hs.when != d->headset.when || b != d->bundled;
         d->status = s;
+        d->vr_up = vr;
         if (changed) d->rebuild();
     }
     bool v = d->visible_change;

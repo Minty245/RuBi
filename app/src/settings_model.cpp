@@ -275,20 +275,13 @@ Status read_status(const fs::path &dir)
     std::string txt;
     if (!read_text(p, &txt, 256 * 1024)) return s;
     s.log_found = true;
-    std::error_code ec;
-    auto mt = fs::last_write_time(p, ec);
-    double age = 1e9;
-    if (!ec) {
-        auto now = fs::file_time_type::clock::now();
-        age = std::chrono::duration<double>(now - mt).count();
-    }
     // Only the newest SteamVR session: from the last "driver ... loaded" line on.
     size_t start = txt.rfind("Steam Link Full Colour driver ");
     if (start != std::string::npos) start = txt.rfind('\n', start), start = start == std::string::npos ? 0 : start + 1;
     else start = 0;
     std::istringstream in(txt.substr(start));
     std::string line;
-    bool summary = false;
+    bool open = false;
     std::map<std::string, bool> pacing;
     while (std::getline(in, line)) {
         line = trim(line);
@@ -300,18 +293,24 @@ Status read_status(const fs::path &dir)
             if (sscanf(m, "Steam Link Full Colour driver %31s", v) == 1) s.driver_version = v;
             s = Status{true, false, s.driver_version};
             pacing.clear();
+            open = false;
         } else if ((m = strstr(l, " packed (")) && strstr(l, "frames,")) {
             const char *e = strchr(m + 9, ')');
             if (e) s.mode = std::string(m + 9, e);
             const char *q = strstr(l, "avg ");
             double avg = -1, mx = -1;
             if (q && sscanf(q, "avg %lf ms max %lf", &avg, &mx) >= 1) { s.our_ms = avg; s.our_max_ms = mx; }
-            summary = true;
+            open = true;
         } else if ((m = strstr(l, "[SLFC] reconfigure ")) && sscanf(m, "[SLFC] reconfigure %ux%u -> %ux%u", &a, &b, &c, &d) == 4) {
             s.width = (int)a; s.height = (int)b; s.packed_height = (int)d;
             s.notice.clear();
+            open = true;
             const char *e = strstr(m, ", ");
             if (e) s.mode = e + 2;
+        } else if (strstr(l, "[SLFC] Steam Link's encoder: ")) {
+            open = true;
+        } else if (strstr(l, "[SLFC] encoder destroyed")) {
+            open = false;
         } else if (strstr(l, "Steam Link Pyrowave is loaded in SteamVR")) {
             s.pyrowave_conflict = true;
         } else if (strstr(l, "adaptive quantisation ready")) {
@@ -327,8 +326,8 @@ Status read_status(const fs::path &dir)
         }
     }
     for (auto &kv : pacing) s.pacing_on += kv.second;
-    // the driver writes a summary every 10 s while it packs frames
-    s.live = summary && age < 25.0;
+    // the app also checks that SteamVR is running: a crash leaves no "encoder destroyed" line
+    s.live = open;
     return s;
 }
 
