@@ -73,7 +73,8 @@ struct LatencyCapture {
     bool valid = false;
     std::string when, file;
     int frames = 0;
-    double total_ms = 0;    // WGP Release -> Submit Illumination (render to photon)
+    double total_ms = 0;    // WGP Release -> Submit Illumination (render to photon, incl. the Frame's wait to show it)
+    double decoded_ms = 0;  // WGP Release -> Decode End: what Steam Link's debug graph adds up as its total
     double pc_ms = 0;       // WGP Release -> Send End
     double net_ms = 0;      // Send End -> Receive
     double decode_ms = 0;   // Decode Start -> Decode End (incl. the headset's full colour rebuild)

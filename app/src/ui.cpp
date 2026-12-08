@@ -233,8 +233,9 @@ struct App::Impl {
         streaming = status.live && vr_up;
         if (!streaming) status.live = false;   // the stats below follow
         stats.clear();
-        stats.push_back({"Total latency", capture.valid ? fmt("%.1f", capture.total_ms) : dash, capture.valid ? "ms" : "",
-                         capture.valid ? "render to photon \xC2\xB7 " + capture.when : "after Steam Link's next timing capture", true});
+        stats.push_back({"Stream latency", capture.valid ? fmt("%.1f", capture.decoded_ms) : dash, capture.valid ? "ms" : "",
+                         capture.valid ? "game to decoded, as in the debug graph \xC2\xB7 " + capture.when
+                                       : "after Steam Link's next timing capture", true});
         stats.push_back({"Full colour on the PC", status.live && status.our_ms >= 0 ? fmt("%.2f", status.our_ms) : dash,
                          status.live && status.our_ms >= 0 ? "ms" : "",
                          status.live && status.our_max_ms >= 0 ? fmt("of each encode \xC2\xB7 max %.1f ms", status.our_max_ms)
@@ -243,10 +244,12 @@ struct App::Impl {
                          "incl. the colour rebuild", false});
         stats.push_back({"Stream", status.width ? fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height) : dash,
                          "", status.live && !status.mode.empty() ? status.mode : "Steam Link's picture size", false});
-        latency_line = capture.valid ? std::string("Last Steam Link timing capture, ") + capture.when +
-                                           fmt(": PC %.1f ms", capture.pc_ms) + fmt(" \xC2\xB7 network %.1f", capture.net_ms) +
+        latency_line = capture.valid ? std::string("Steam Link timing capture, ") + capture.when +
+                                           fmt(" (medians): PC %.1f ms", capture.pc_ms) + fmt(" \xC2\xB7 network %.1f", capture.net_ms) +
                                            fmt(" \xC2\xB7 headset decode %.1f", capture.decode_ms) +
-                                           fmt(" \xC2\xB7 headset display %.1f ms", capture.display_ms)
+                                           fmt(" \xC2\xB7 %.1f ms game to decoded. ", capture.decoded_ms) +
+                                           fmt("Steam Link expects the Frame to show it %.1f ms after that", capture.display_ms) +
+                                           fmt(" (%.1f ms game to photon). Compare modes in the same spot.", capture.total_ms)
                                      : std::string();
 
         // driver state
