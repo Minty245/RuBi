@@ -1,5 +1,12 @@
 # Changelog
 
+- **0.6.0** (unreleased): easier to set up. The **Steam Link Full Colour app** (Start menu; based on Steam Link
+  Pyrowave's app, desktop only): colour mode, the tuning and experimental options, live status from the driver's log
+  (mode, stream size, SLFC's share of each encode, warnings such as Pyrowave also being loaded) and the latency from
+  Steam Link's own timing captures. The **headset part ships in the package**: Steam Link Pyrowave's Frame package
+  (the version in `HEADSET_VERSION`, unchanged), installed on the Frame from the app (or `Install-Frame.cmd`) over SSH
+  with full colour on, and attached to each release for installing on the headset itself. The installer adds a
+  Start menu shortcut and a Settings > Apps entry.
 - **0.5.0** (unreleased): encoder latency experiments, all off by default. At each stream start the log lists Steam
   Link's own encoder settings (preset, tuning, multi-pass, lookahead, AQ, P interval, VBV). `preset` (P1-P7) and
   `tuning` (ull / ll / hq) replace Steam Link's from the next stream start, falling back to its own if NVENC refuses;

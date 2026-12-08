@@ -1,0 +1,477 @@
+// Steam Link Full Colour app - settings.txt, the driver's log, Steam Link's latency captures. See settings_model.h.
+// SPDX-License-Identifier: MIT
+#include "settings_model.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <set>
+#include <sstream>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shlobj.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace slfc {
+
+namespace {
+
+// The driver's settings (pc/driver/slfc.cpp) with its defaults, in the order the file is written.
+struct Def { const char *key; double value; const char *comment; };
+const Def kDefaults[] = {
+    {"mode", 1, "422 | 444 | 444f (4:4:4 where you look) | off"},
+    {"luma_adjust", 1, "4:2:2 only: corrects brightness for the headset's colour reconstruction"},
+    {"colour_qp", 0, "quality offset for the packed colour (-10..20; positive = fewer bits for colour)"},
+    {"adaptive", 0, "SLFC's own adaptive quantisation (live)"},
+    {"adaptive_strength", 1, "0.2..3"},
+    {"two_pass", 0, "NVENC two-pass (next stream start; adds encode time)"},
+    {"aq", 0, "NVENC spatial AQ (next stream start; adds encode time)"},
+    {"aq_strength", 0, "1..15, 0 = NVENC's default"},
+    {"faster_recovery", 0, "Steam Link's pacing recovers 4x faster after a hitch (live, in memory)"},
+    {"no_slow_reset", 0, "no encoder reset when a frame takes over 10 ms to hand over (live, in memory)"},
+    {"preset", 0, "NVENC preset 1..7 instead of Steam Link's own (P2); 0 = Steam Link's (next stream start)"},
+    {"tuning", 0, "ull | ll | hq instead of Steam Link's own; 0 = Steam Link's (next stream start)"},
+    {"gpu_priority", 0, "GPU priority of Steam Link's video work, -7..7; 0 = leave it (live)"},
+};
+
+bool read_text(const fs::path &p, std::string *out, size_t tail = 0)
+{
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    if (tail) {
+        f.seekg(0, std::ios::end);
+        std::streamoff n = f.tellg();
+        if (n > (std::streamoff)tail) f.seekg(n - (std::streamoff)tail);
+        else f.seekg(0);
+    }
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    *out = ss.str();
+    return true;
+}
+
+bool replace_file(const fs::path &tmp, const fs::path &dst)
+{
+#ifdef _WIN32
+    return MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    std::error_code ec;
+    fs::rename(tmp, dst, ec);
+    return !ec;
+#endif
+}
+
+std::string trim(std::string s)
+{
+    while (!s.empty() && (s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    size_t a = 0;
+    while (a < s.size() && (s[a] == ' ' || s[a] == '\t')) a++;
+    return s.substr(a);
+}
+
+// the driver's own parsing of text values (slfc.cpp, load_settings)
+double parse_value(const std::string &k, const std::string &v)
+{
+    if (k == "mode") {
+        if (!strncmp(v.c_str(), "444f", 4) || !strncmp(v.c_str(), "444F", 4)) return 4;
+        if (!strncmp(v.c_str(), "444", 3)) return 3;
+        if (!strncmp(v.c_str(), "off", 3)) return -1;
+        return 1;
+    }
+    if (k == "tuning") {
+        if (!strncmp(v.c_str(), "ull", 3)) return 3;
+        if (!strncmp(v.c_str(), "ll", 2)) return 2;
+        if (!strncmp(v.c_str(), "hq", 2)) return 1;
+        return 0;
+    }
+    if (k == "preset") {
+        int n = atoi(v.c_str() + (v[0] == 'p' || v[0] == 'P'));
+        return n >= 1 && n <= 7 ? n : 0;
+    }
+    return atof(v.c_str());
+}
+
+std::string value_text(const std::string &k, double v)
+{
+    if (k == "mode") return v >= 3.5 ? "444f" : v >= 2.5 ? "444" : v < 0 ? "off" : "422";
+    if (k == "tuning") return v >= 2.5 ? "ull" : v >= 1.5 ? "ll" : v >= 0.5 ? "hq" : "0";
+    char b[32];
+    if (std::fabs(v - std::round(v)) < 1e-6) snprintf(b, sizeof(b), "%.0f", v);
+    else snprintf(b, sizeof(b), "%.2f", v);
+    return b;
+}
+
+} // namespace
+
+double now_seconds()
+{
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+fs::path data_dir()
+{
+    fs::path d;
+#ifdef _WIN32
+    wchar_t base[MAX_PATH];
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, nullptr, 0, base)))
+        d = fs::path(base) / L"SteamLinkFullColour";
+    else
+        d = fs::temp_directory_path() / L"SteamLinkFullColour";
+#else
+    const char *env = getenv("SLFC_DATA_DIR");
+    d = env ? fs::path(env) : fs::current_path() / "data";
+#endif
+    std::error_code ec;
+    fs::create_directories(d / "logs", ec);
+    return d;
+}
+
+// ---- settings.txt ----
+
+Settings::Settings(fs::path dir) : dir_(std::move(dir)), path_(dir_ / "settings.txt")
+{
+    for (const Def &d : kDefaults) {
+        defaults_[d.key] = d.value;
+        order_.push_back(d.key);
+    }
+    vals_ = defaults_;
+    load();   // a missing file = the driver's defaults; it is only written once something changes
+}
+
+bool Settings::exists() const
+{
+    std::error_code ec;
+    return fs::exists(path_, ec);
+}
+
+bool Settings::load()
+{
+    std::error_code ec;
+    auto mt = fs::last_write_time(path_, ec);
+    if (ec) return false;
+    std::string txt;
+    if (!read_text(path_, &txt)) return false;
+    std::map<std::string, double> v = defaults_;
+    std::vector<std::pair<std::string, std::string>> unk;
+    std::istringstream in(txt);
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
+        size_t hash = val.find('#');
+        if (hash != std::string::npos) val = trim(val.substr(0, hash));
+        if (k == "color_qp") k = "colour_qp";   // the driver accepts both spellings
+        if (defaults_.count(k)) v[k] = parse_value(k, val);
+        else unk.emplace_back(k, val);
+    }
+    vals_ = v;
+    unknown_ = unk;
+    mtime_ = mt;
+    have_mtime_ = true;
+    error_.clear();
+    return true;
+}
+
+bool Settings::poll()
+{
+    if (dirty_) return false;
+    std::error_code ec;
+    auto mt = fs::last_write_time(path_, ec);
+    if (ec) {
+        if (have_mtime_) { have_mtime_ = false; auto before = vals_; vals_ = defaults_; return before != vals_; }
+        return false;
+    }
+    if (have_mtime_ && mt == mtime_) return false;
+    auto before = vals_;
+    load();
+    return before != vals_;
+}
+
+double Settings::get(const std::string &key) const
+{
+    auto it = vals_.find(key);
+    return it != vals_.end() ? it->second : def(key);
+}
+
+double Settings::def(const std::string &key) const
+{
+    auto it = defaults_.find(key);
+    return it != defaults_.end() ? it->second : 0.0;
+}
+
+void Settings::set(const std::string &key, double v)
+{
+    auto it = vals_.find(key);
+    if (it != vals_.end() && std::fabs(it->second - v) < 1e-9) return;
+    vals_[key] = v;
+    if (!dirty_) dirty_since_ = now_seconds();
+    dirty_ = true;
+}
+
+void Settings::reset(const std::vector<std::string> &keys)
+{
+    for (auto &k : keys) set(k, def(k));
+}
+
+void Settings::reset_all()
+{
+    for (auto &k : order_) set(k, def(k));
+}
+
+bool Settings::flush(double now_s, double delay_s)
+{
+    if (!dirty_ || now_s - dirty_since_ < delay_s) return true;
+    return write();
+}
+
+bool Settings::write()
+{
+    std::string out = "# Steam Link Full Colour settings, read by the driver about once a second.\n"
+                      "# Written by the Steam Link Full Colour app; editing by hand works too.\n";
+    for (const Def &d : kDefaults) {
+        out += std::string("\n# ") + d.comment + "\n";
+        out += std::string(d.key) + "=" + value_text(d.key, get(d.key)) + "\n";
+    }
+    if (!unknown_.empty()) {
+        out += "\n# other settings (kept as they were)\n";
+        for (auto &kv : unknown_) out += kv.first + "=" + kv.second + "\n";
+    }
+    std::error_code ec;
+    fs::create_directories(dir_, ec);
+    fs::path tmp = path_;
+    tmp += ".app.tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) { error_ = "cannot write " + tmp.u8string(); return false; }
+        f << out;
+        if (!f) { error_ = "cannot write " + tmp.u8string(); return false; }
+    }
+    if (!replace_file(tmp, path_)) { error_ = "cannot replace " + path_.u8string(); return false; }
+    dirty_ = false;
+    error_.clear();
+    mtime_ = fs::last_write_time(path_, ec);
+    have_mtime_ = !ec;
+    return true;
+}
+
+// ---- the driver's log ----
+
+Status read_status(const fs::path &dir)
+{
+    Status s;
+    fs::path p = dir / "logs" / "slfc.log";
+    std::string txt;
+    if (!read_text(p, &txt, 256 * 1024)) return s;
+    s.log_found = true;
+    std::error_code ec;
+    auto mt = fs::last_write_time(p, ec);
+    double age = 1e9;
+    if (!ec) {
+        auto now = fs::file_time_type::clock::now();
+        age = std::chrono::duration<double>(now - mt).count();
+    }
+    // Only the newest SteamVR session: from the last "driver ... loaded" line on.
+    size_t start = txt.rfind("Steam Link Full Colour driver ");
+    if (start != std::string::npos) start = txt.rfind('\n', start), start = start == std::string::npos ? 0 : start + 1;
+    else start = 0;
+    std::istringstream in(txt.substr(start));
+    std::string line;
+    bool summary = false;
+    std::map<std::string, bool> pacing;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        const char *l = line.c_str();
+        const char *m;
+        unsigned a, b, c, d;
+        if ((m = strstr(l, "Steam Link Full Colour driver "))) {
+            char v[32] = {0};
+            if (sscanf(m, "Steam Link Full Colour driver %31s", v) == 1) s.driver_version = v;
+            s = Status{true, false, s.driver_version};
+            pacing.clear();
+        } else if ((m = strstr(l, " packed (")) && strstr(l, "frames,")) {
+            const char *e = strchr(m + 9, ')');
+            if (e) s.mode = std::string(m + 9, e);
+            const char *q = strstr(l, "avg ");
+            double avg = -1, mx = -1;
+            if (q && sscanf(q, "avg %lf ms max %lf", &avg, &mx) >= 1) { s.our_ms = avg; s.our_max_ms = mx; }
+            summary = true;
+        } else if ((m = strstr(l, "[SLFC] reconfigure ")) && sscanf(m, "[SLFC] reconfigure %ux%u -> %ux%u", &a, &b, &c, &d) == 4) {
+            s.width = (int)a; s.height = (int)b; s.packed_height = (int)d;
+            s.notice.clear();
+            const char *e = strstr(m, ", ");
+            if (e) s.mode = e + 2;
+        } else if (strstr(l, "Steam Link Pyrowave is loaded in SteamVR")) {
+            s.pyrowave_conflict = true;
+        } else if (strstr(l, "adaptive quantisation ready")) {
+            s.adaptive_ready = true;
+        } else if ((m = strstr(l, "[vrlink patch] "))) {
+            const char *e = strchr(m + 15, ':');
+            if (e) pacing[std::string(m + 15, e)] = !strcmp(e, ": on");
+        }
+        if (strstr(l, "failed") || strstr(l, "refused") || strstr(l, ": stock") || strstr(l, " - off") ||
+            strstr(l, "staying out") || strstr(l, "not hooking")) {
+            const char *t = strchr(l, '[');   // the line is "hh:mm:ss.mmm [SLFC] ..."
+            s.notice = t ? t : l;
+        }
+    }
+    for (auto &kv : pacing) s.pacing_on += kv.second;
+    // the driver writes a summary every 10 s while it packs frames
+    s.live = summary && age < 25.0;
+    return s;
+}
+
+// ---- the headset part ----
+
+HeadsetState read_headset_state(const fs::path &dir)
+{
+    HeadsetState s;
+    std::string txt;
+    if (!read_text(dir / "headset.txt", &txt)) return s;
+    std::istringstream in(txt);
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+        if (k == "version") s.version = v;
+        else if (k == "when") s.when = v;
+        else if (k == "removed") s.removed = v == "1";
+    }
+    return s;
+}
+
+std::string bundled_headset_version(const fs::path &install_dir)
+{
+    std::error_code ec;
+    std::string best;
+    for (auto it = fs::directory_iterator(install_dir / "frame", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::string n = it->path().filename().u8string();
+        const std::string pre = "SteamLinkPyrowave-Frame-", suf = ".tar.gz";
+        if (n.size() > pre.size() + suf.size() && n.compare(0, pre.size(), pre) == 0 &&
+            n.compare(n.size() - suf.size(), suf.size(), suf) == 0) {
+            std::string v = n.substr(pre.size(), n.size() - pre.size() - suf.size());
+            if (v > best) best = v;
+        }
+    }
+    return best;
+}
+
+// ---- Steam Link's latency captures (from the Steam Link Pyrowave app) ----
+
+fs::path steam_logs_dir()
+{
+    if (const char *env = getenv("SLFC_STEAM_LOGS")) return fs::path(env);
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH];
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS)
+        return fs::path(buf) / L"logs";
+    return fs::path(L"C:\\Program Files (x86)\\Steam\\logs");
+#else
+    return fs::path();
+#endif
+}
+
+namespace {
+double median(std::vector<double> v)
+{
+    if (v.empty()) return 0;
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    return v[v.size() / 2];
+}
+
+bool parse_capture(const fs::path &p, LatencyCapture *out)
+{
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    std::string line;
+    if (!std::getline(f, line)) return false;
+    auto split = [](const std::string &l) {
+        std::vector<std::string> c;
+        size_t a = 0;
+        for (;;) {
+            size_t b = l.find(',', a);
+            std::string x = l.substr(a, b == std::string::npos ? std::string::npos : b - a);
+            while (!x.empty() && (x.back() == '\r' || x.back() == ' ')) x.pop_back();
+            c.push_back(x);
+            if (b == std::string::npos) break;
+            a = b + 1;
+        }
+        return c;
+    };
+    std::vector<std::string> head = split(line);
+    auto col = [&](const char *name) {
+        for (size_t i = 0; i < head.size(); ++i)
+            if (head[i] == name) return (int)i;
+        return -1;
+    };
+    const int c_wgp = col("WGP Release"), c_send_end = col("Send End"), c_recv = col("Receive"),
+              c_dec0 = col("Decode Start"), c_dec1 = col("Decode End"), c_ill = col("Submit Illumination");
+    if (c_wgp < 0 || c_send_end < 0 || c_recv < 0 || c_dec0 < 0 || c_dec1 < 0 || c_ill < 0) return false;
+    const int need = std::max({c_wgp, c_send_end, c_recv, c_dec0, c_dec1, c_ill});
+    struct R { double wgp, send_end, recv, dec0, dec1, ill; };
+    std::vector<R> rows;
+    while (std::getline(f, line) && rows.size() < 200000) {
+        std::vector<std::string> c = split(line);
+        if ((int)c.size() <= need) continue;
+        R r{atof(c[c_wgp].c_str()), atof(c[c_send_end].c_str()), atof(c[c_recv].c_str()), atof(c[c_dec0].c_str()),
+            atof(c[c_dec1].c_str()), atof(c[c_ill].c_str())};
+        if (r.wgp <= 0 || r.recv <= 0 || r.dec1 <= 0 || r.ill <= 0) continue;
+        if (!(r.wgp <= r.send_end && r.send_end <= r.recv && r.dec0 <= r.dec1 && r.dec1 <= r.ill)) continue;
+        if (r.ill - r.wgp > 500000) continue;
+        rows.push_back(r);
+    }
+    if (rows.size() < 60) return false;
+    std::vector<double> tot, pc, net, dec, disp;
+    for (size_t i = rows.size() / 2; i < rows.size(); ++i) {
+        const R &r = rows[i];
+        tot.push_back((r.ill - r.wgp) / 1000.0);
+        pc.push_back((r.send_end - r.wgp) / 1000.0);
+        net.push_back((r.recv - r.send_end) / 1000.0);
+        dec.push_back((r.dec1 - r.dec0) / 1000.0);
+        disp.push_back((r.ill - r.dec1) / 1000.0);
+    }
+    out->frames = (int)tot.size();
+    out->total_ms = median(tot);
+    out->pc_ms = median(pc);
+    out->net_ms = median(net);
+    out->decode_ms = median(dec);
+    out->display_ms = median(disp);
+    out->valid = true;
+    return true;
+}
+} // namespace
+
+const LatencyCapture &read_latest_capture(const fs::path &logs_dir, LatencyCapture &cache)
+{
+    std::error_code ec;
+    if (logs_dir.empty() || !fs::is_directory(logs_dir, ec)) return cache;
+    std::string newest;
+    for (auto it = fs::directory_iterator(logs_dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::string n = it->path().filename().u8string();
+        if (n.size() == 35 && n.compare(0, 12, "vrlink_aftm_") == 0 && n.compare(31, 4, ".csv") == 0 && n > newest) newest = n;
+    }
+    if (newest.empty() || newest == cache.file) return cache;
+    LatencyCapture c;
+    c.file = newest;
+    c.when = newest.substr(23, 2) + ":" + newest.substr(26, 2);
+    if (!parse_capture(logs_dir / newest, &c)) c.valid = false;
+    if (c.valid || !cache.valid) cache = c;
+    else cache.file = newest;
+    return cache;
+}
+
+} // namespace slfc

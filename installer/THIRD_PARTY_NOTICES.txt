@@ -1,0 +1,19 @@
+Steam Link Full Colour - third-party components
+
+Headset part (frame\SteamLinkPyrowave-Frame-<version>.tar.gz)
+  Steam Link Pyrowave's Frame package, shipped unchanged (MIT, same author). It carries its own LICENSE and
+  third-party notices (Pyrowave and Granite by Hans-Kristian Arntzen, MIT). Source:
+  https://github.com/Minty245/Pyrowave-Steam-Link
+
+App (app\SteamLinkFullColour), based on the Steam Link Pyrowave settings app
+  RmlUi and its GL3 / Win32 backends - MIT                      app\SteamLinkFullColour\licenses\LICENSE-RmlUi.txt
+  FreeType (via RmlUi) - FreeType Licence (FTL)                  app\SteamLinkFullColour\licenses\FreeType-FTL.txt
+  Inter and JetBrains Mono fonts - SIL Open Font License 1.1     app\SteamLinkFullColour\assets\fonts
+
+SteamVR driver (driver\slfc)
+  NVENC API header (NVIDIA, via FFmpeg nv-codec-headers) - MIT-style, see the header in the source
+  OpenVR driver headers (Valve) - BSD-3-Clause                   OPENVR_LICENSE.txt
+
+Steam, SteamVR, Steam Link and Steam Frame are trademarks of Valve Corporation. This project is not affiliated with or
+endorsed by Valve or NVIDIA. It does not modify any Valve files: on the PC it is a SteamVR driver that loads next to
+Steam Link's own driver, and on the Frame the headset part is a Vulkan layer installed in the user's home folder.

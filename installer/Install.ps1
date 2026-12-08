@@ -1,11 +1,17 @@
 <#
   Steam Link Full Colour - PC install (no administrator rights needed).
 
-  Installs the SteamVR driver to %LOCALAPPDATA%\Programs\SteamLinkFullColour\driver\slfc and registers it with
-  vrpathreg. Run with SteamVR closed. Undo: Uninstall.cmd. Off switch without uninstalling: create
-  %TEMP%\slfc_off (checked when SteamVR starts).
+  Installs to %LOCALAPPDATA%\Programs\SteamLinkFullColour:
+    driver\slfc   the SteamVR driver (registered with vrpathreg)
+    app\          the Steam Link Full Colour app (Start menu shortcut): settings, status, headset install
+    frame\        the headset part (Steam Link Pyrowave's Frame package), installed on the Frame from the app
+  and adds an entry to Settings > Apps. Run with SteamVR closed. Undo: Uninstall.cmd or Settings > Apps.
+  Off switch without uninstalling: colour Off in the app, or create %TEMP%\slfc_off (checked when SteamVR starts).
   Don't run it together with Steam Link Pyrowave: it stays inactive while Pyrowave's backend is loaded.
+
+    -NoLaunch   don't open the app at the end
 #>
+param([switch]$NoLaunch)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $version = (Get-Content (Join-Path $here 'VERSION') -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -33,19 +39,34 @@ function Find-VrPathReg {
 }
 
 Write-Host "Steam Link Full Colour $version - PC install" -ForegroundColor Cyan
-if (-not (Test-Path (Join-Path $here 'driver\slfc\bin\win64\driver_slfc.dll'))) {
-    throw 'driver\slfc is missing next to this script. Run Install.cmd from the extracted package.'
+foreach ($d in 'driver\slfc\bin\win64\driver_slfc.dll', 'app\SteamLinkFullColour\SteamLinkFullColour.exe') {
+    if (-not (Test-Path (Join-Path $here $d))) {
+        throw "$d is missing next to this script. Run Install.cmd from the extracted package (SteamLinkFullColour-PC-<version>.zip), not from the source folder."
+    }
+}
+if (-not (Get-ChildItem (Join-Path $here 'frame') -Filter 'SteamLinkPyrowave-Frame-*.tar.gz' -ErrorAction SilentlyContinue)) {
+    Write-Warning 'This package has no headset part (frame\): the app cannot install it on the Frame.'
 }
 foreach ($p in 'vrserver', 'vrmonitor', 'vrcompositor') {
     if (Get-Process $p -ErrorAction SilentlyContinue) { throw 'SteamVR is running. Close SteamVR, then run the installer again.' }
 }
 $vrpathreg = Find-VrPathReg
 
+# The app may be open (its files would be locked)
+Get-Process SteamLinkFullColour -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host 'Closing the Steam Link Full Colour app...'
+    $_.CloseMainWindow() | Out-Null
+    if (-not $_.WaitForExit(3000)) { $_ | Stop-Process -Force }
+}
+
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-$target = Join-Path $dest 'driver'
-if (Test-Path $target) { Remove-Item -Recurse -Force $target }
-Copy-Item -Recurse -Force (Join-Path $here 'driver') $target
-foreach ($f in 'Uninstall.ps1', 'Uninstall.cmd', 'VERSION', 'README.txt', 'OPENVR_LICENSE.txt') {
+foreach ($d in 'driver', 'app', 'frame') {
+    $target = Join-Path $dest $d
+    if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+    if (Test-Path (Join-Path $here $d)) { Copy-Item -Recurse -Force (Join-Path $here $d) $target }
+}
+foreach ($f in 'Uninstall.ps1', 'Uninstall.cmd', 'Install-Frame.ps1', 'Install-Frame.cmd', 'VERSION', 'README.txt',
+               'settings.example.txt', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'OPENVR_LICENSE.txt') {
     $src = Join-Path $here $f
     if (Test-Path $src) { Copy-Item -Force $src $dest }
 }
@@ -65,6 +86,31 @@ if (-not (Test-Path (Join-Path $env:TEMP 'slp_driver_disabled')) -and
     (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\SteamLinkPyrowave\driver\slp'))) {
     Write-Warning 'Steam Link Pyrowave is installed and enabled: this driver stays inactive while Pyrowave runs. To test, create %TEMP%\slp_driver_disabled (turns Pyrowave off; delete it to turn Pyrowave back on).'
 }
+# Start menu shortcut
+$exe = Join-Path $dest 'app\SteamLinkFullColour\SteamLinkFullColour.exe'
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Steam Link Full Colour.lnk'
+$sh = New-Object -ComObject WScript.Shell
+$lnk = $sh.CreateShortcut($menu)
+$lnk.TargetPath = $exe
+$lnk.WorkingDirectory = Split-Path $exe
+$lnk.Description = 'Steam Link Full Colour settings and headset install'
+$lnk.Save()
+
+# Settings > Apps entry
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SteamLinkFullColour'
+New-Item -Force -Path $key | Out-Null
+$un = Join-Path $dest 'Uninstall.ps1'
+Set-ItemProperty -Path $key -Name DisplayName -Value 'Steam Link Full Colour'
+Set-ItemProperty -Path $key -Name DisplayVersion -Value $version
+Set-ItemProperty -Path $key -Name Publisher -Value 'Steam Link Full Colour'
+Set-ItemProperty -Path $key -Name InstallLocation -Value $dest
+Set-ItemProperty -Path $key -Name DisplayIcon -Value $exe
+Set-ItemProperty -Path $key -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$un`""
+Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
+Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
+
 Write-Host ''
-Write-Host 'Installed.' -ForegroundColor Green
+Write-Host 'PC part installed.' -ForegroundColor Green
+Write-Host 'Next: in the Steam Link Full Colour app (Start menu), open Headset and install the headset part on the Frame.'
 Write-Host "Log: $env:LOCALAPPDATA\SteamLinkFullColour\logs\slfc.log"
+if (-not $NoLaunch) { Start-Process $exe -ArgumentList '--show', 'headset' }
