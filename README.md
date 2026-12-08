@@ -33,7 +33,7 @@ one PC; luma adjustment, adaptive quality and both pacing switches on, encoder s
 | Encode | 1.6 ms | 2.8 ms | 2.2 ms | 2.7 ms |
 | Frame decode | 3.7 ms | 4.9 ms | 5.1 ms | 4.8 ms |
 
-- Latency: about 2 to 2.5 ms more than Off in every full colour mode, mostly from encoding the taller picture
+- Latency: about 2 to 2.7 ms more than Off in every full colour mode, mostly from encoding the taller picture
   (4:4:4 Foveated encodes fastest) and from decoding it on the Frame. Sending it changed by less than the run-to-run
   noise. Steam Link's latency target (the debug graph's green line) stayed at about 31 ms in all four modes. Since
   headset part 1.2.2 the colour rebuild runs during Steam Link's own wait before each frame is shown; before that,
