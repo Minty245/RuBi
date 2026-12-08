@@ -4,7 +4,7 @@
 #   The picture is 1.5x tall: less to encode and send than 444, the same colour where you look. Streams up to 1344
 #   wide (the headset decodes up to 8192 tall); wider ones use 4:2:2.
 # 444: 4:4:4 everywhere. The picture is 2x tall, so streams up to 1024 wide; wider ones use 4:2:2.
-#   Needs the headset part 1.2.0 or newer (shipped with 0.6.0; older ones show a scrambled picture).
+#   Needs the headset part 1.2.0 or newer (shipped with 1.0.0; older ones show a scrambled picture).
 mode=444f
 # luma_adjust: 1 (default) keeps the brightness of thin coloured detail exact with 4:2:2 (Steam Link does the same for 4:2:0)
 luma_adjust=1
@@ -26,7 +26,7 @@ two_pass=0
 adaptive=0
 # adaptive_strength: 0.2-3, default 1.0 (about 1 quality step per doubling of detail). Try 0.5-1.5.
 adaptive_strength=1.0
-# Encoder latency experiments (0.6.0), all off by default. slfc.log shows Steam Link's own encoder settings at each
+# Encoder latency experiments (1.0.0), all off by default. slfc.log shows Steam Link's own encoder settings at each
 #   stream start ("Steam Link's encoder: ..."). Compare the Enc band in Steam Link's debug graph with each one on/off.
 # preset: 1-7 = NVENC preset P1 (fastest) to P7 (best quality) instead of Steam Link's own (P2); 0 = Steam Link's.
 #   Applies from the next stream start.

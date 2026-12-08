@@ -79,7 +79,7 @@ int main(int argc, char **argv)
     hooks.open_path = [](const std::string &p) { fprintf(stderr, "[open] %s\n", p.c_str()); };
     hooks.run_headset = [](const std::string &w) { fprintf(stderr, "[headset] %s\n", w.c_str()); };
     hooks.install_dir = getenv("SLFC_INSTALL_DIR") ? getenv("SLFC_INSTALL_DIR") : ".";
-    hooks.version = "0.6.0";
+    hooks.version = "1.0.0";
     slfc::App app(ctx, assets, hooks);
     if (!app.ok()) { fprintf(stderr, "document failed to load\n"); return 1; }
     if (!show.empty()) app.show(show);

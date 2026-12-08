@@ -19,7 +19,7 @@ networking, pacing and bitrate setting. It is still HEVC, encoded by Steam Link'
   its brightness.
 - Steam Link's foveation applied to the colour too (the bits still go where you look).
 - A 64x64 tiled 4:4:4 layout, so each area's colour is coded at that area's own quality.
-- A desktop app (new in 0.6.0) for the settings, the live status and installing the headset part.
+- A desktop app (new in 1.0.0) for the settings, the live status and installing the headset part.
 - Optional, all off by default: SLFC's own adaptive quantisation (cleaner flat areas for about 0.1 ms), NVENC
   two-pass and AQ, encoder preset/tuning/GPU-priority experiments, and two in-memory Steam Link pacing switches
   (faster recovery after a hitch, no encoder reset on a slow frame).
@@ -92,13 +92,13 @@ from Steam Link's own timing captures. It saves to `%LOCALAPPDATA%\SteamLinkFull
 also edit by hand (`settings.example.txt` documents every line). Changes apply within a second unless noted.
 
 - `mode` (the app's **Colour** choice): `off` (Steam Link's own 4:2:0 stream), `422`, `444f` (**4:4:4 Foveated**,
-  recommended and the default since 0.6.0) or `444`. The taller picture has to fit the Frame's decoder (8192 tall):
+  recommended and the default since 1.0.0) or `444`. The taller picture has to fit the Frame's decoder (8192 tall):
   `444f` (1.5x tall) handles streams up to 1344 wide and `444` (2x tall) up to 1024 wide, both in multiples of 64.
   Wider streams use 4:2:2.
 - `mode=444f`: 4:4:4 only in the sharp area you're looking at (Steam Link's gaze insets), with Steam Link's own
   4:2:0 around it. The picture is 1.5x tall instead of 2x, so there's less to encode and send, and it fits wider
   streams. Needs the headset
-  part 1.2.0 or newer (the one shipped since 0.6.0; older ones show a scrambled picture). A stream
+  part 1.2.0 or newer (the one shipped since 1.0.0; older ones show a scrambled picture). A stream
   whose width isn't a multiple of 64, or that isn't Steam Link's usual four stacked views, uses 4:4:4 (or 4:2:2 if
   it's too wide for that).
 - `luma_adjust`, `colour_qp` and `adaptive_strength` are in the app under Advanced > Colour fine tuning.
@@ -115,7 +115,7 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 - `aq`: `1` turns on NVENC's spatial adaptive quantisation; `aq_strength` is `1`–`15` (`0` = NVENC's default).
 - Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start.
 
-### Optional: encoder latency experiments (0.6.0, all off by default; app: Advanced > Encoder)
+### Optional: encoder latency experiments (1.0.0, all off by default; app: Advanced > Encoder)
 
 At each stream start, `slfc.log` lists Steam Link's own encoder settings (`Steam Link's encoder: preset ..., tuning
 ...`). Compare the Enc band in Steam Link's debug graph with each option on and off.
