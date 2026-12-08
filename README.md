@@ -118,10 +118,12 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 - `adaptive`: `1` turns on SLFC's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
   busy, detailed areas fewer, where the errors are hidden. It does the job of NVENC's `aq` in a small GPU pass instead
   of inside NVENC (about 0.1 ms per frame, no extra encode time), and it keeps Steam Link's foveation (the periphery
-  stays cheap). `adaptive_strength` is `0.2`–`3` (default `1.0`). Switches live. Use it instead of `aq`, not with it.
+  stays cheap). `adaptive_strength` is `0.2`–`3` (default `1.0`). Switches live, with a full colour mode on (with
+  `mode=off` every frame passes through untouched). Use it instead of `aq`, not with it.
 - `two_pass`: `1` turns on NVENC's two-pass rate control (quarter-resolution first pass).
 - `aq`: `1` turns on NVENC's spatial adaptive quantisation; `aq_strength` is `1`–`15` (`0` = NVENC's default).
-- Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start.
+- Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start
+  (reconnect the Frame or restart SteamVR after changing them).
 
 ### Optional: encoder latency experiments (1.0.0, all off by default; app: Advanced > Encoder)
 
@@ -134,7 +136,7 @@ At each stream start, `slfc.log` lists Steam Link's own encoder settings (`Steam
   Applies from the next stream start.
 - `gpu_priority`: `-7`–`7`, the GPU priority of Steam Link's video work (its colour conversion and copies, and SLFC's
   packing), so it doesn't wait behind the game when the GPU is busy; `0` = leave it. Switches live. Windows may
-  refuse values above 0; the log says so.
+  refuse values above 0; the log says so. Like `adaptive`, it only acts with a full colour mode on.
 - If NVENC refuses a preset or tuning, that stream runs with Steam Link's own settings (logged).
 
 ### Optional: Steam Link pacing (all off by default; app: Stream > Smoothness)

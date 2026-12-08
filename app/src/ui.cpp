@@ -38,7 +38,8 @@ const RowDef kRows[] = {
      "more; negative the other way. 0 is a good start.", false, -10, 20, 1, Fmt::Signed},
     {"adaptive", "Adaptive quality",
      "Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail "
-     "fewer, where artefacts are harder to see. About 0.1 ms. Live. Use this or NVENC's AQ below, not both.", true, 0, 1, 1, Fmt::Int},
+     "fewer, where artefacts are harder to see. About 0.1 ms. Live, with a full colour mode on (not with Off). Use "
+     "this or NVENC's AQ below, not both.", true, 0, 1, 1, Fmt::Int},
     {"adaptive_strength", "Adaptive strength", "How far adaptive quality moves bits around. 1.0 is the default; try 0.5 to 1.5.",
      false, 0.2f, 3, 0.1f, Fmt::F2},
     {"faster_recovery", "Faster stall recovery",
@@ -49,7 +50,7 @@ const RowDef kRows[] = {
      "skips that restart. Live; in memory only.", true, 0, 1, 1, Fmt::Int},
     {"gpu_priority", "GPU priority",
      "The priority of Steam Link's video work on the GPU, so it waits less behind the game. 0 leaves it alone. "
-     "Live. Windows may refuse values above 0 (the log says so).", false, -7, 7, 1, Fmt::Prio},
+     "Live, with a full colour mode on (not with Off). Windows may refuse values above 0 (the log says so).", false, -7, 7, 1, Fmt::Prio},
     {"preset", "Encoder preset",
      "NVENC speed/quality preset. Steam Link uses P2; P1 is a little faster, higher numbers are slower and sharper. "
      "Next stream start.", false, 0, 7, 1, Fmt::Preset},
@@ -93,14 +94,16 @@ const std::vector<CardDef> kCards = {
      {"luma_adjust", "colour_qp", "adaptive_strength"}},
     {"advanced", "Encoder",
      "Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade "
-     "latency for quality. The latency tests in the README show how to check each one.",
+     "latency for quality. Options marked \"next stream start\" need the stream restarted (reconnect the Frame or "
+     "restart SteamVR) before they do anything.",
      {"gpu_priority", "preset", "tuning"}},
 };
 
 struct ModeDef { int value; const char *id, *label, *desc; bool rec; };
 const ModeDef kModes[] = {
     {-1, "off", "Off",
-     "Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched.", false},
+     "Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched, so "
+     "adaptive quality and GPU priority do nothing either. The pacing switches and encoder options still apply.", false},
     {1, "422", "4:2:2",
      "Twice the colour detail of a normal stream, everywhere.", false},
     {4, "444f", "4:4:4 Foveated",
