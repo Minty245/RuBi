@@ -1,0 +1,166 @@
+<#
+  Steam Link Full Colour - install the headset part on the Steam Frame over SSH.
+
+  The headset part is Steam Link Pyrowave's Frame package (same author), shipped in frame\ next to this script and
+  installed with full colour on. It rebuilds the packed full colour picture on the Frame. It needs SSH on the Frame
+  once (Desktop Mode, Konsole: "passwd" to set a password, then "sudo systemctl enable --now sshd") and the Windows
+  OpenSSH client (built into Windows 10/11). You type the Frame password yourself when ssh asks; it is never stored.
+
+  Sign-in key: the first install makes an SSH key for this PC (%LOCALAPPDATA%\SteamLinkFullColour\ssh) and adds it to
+  the Frame (~/.ssh/authorized_keys), so it asks for the password once and later installs need none. -Uninstall takes
+  the key off the Frame again. -NoKey: no key, the password every time.
+
+    Install-Frame.cmd                      asks for the Frame's address, then installs or updates
+    .\Install-Frame.ps1 -Frame <address>   e.g. -Frame steamframe.local or the IP address from the Frame's Wi-Fi settings
+    .\Install-Frame.ps1 -Uninstall         removes it from the Frame again
+    -Reboot / -NoReboot   reboot the Frame afterwards / don't (default: the Frame asks)
+    -Package <file>       install this Frame package instead of the one in frame\
+    -NoKey                don't use or set up the sign-in key
+#>
+param(
+    [string]$Frame = '',
+    [string]$User = 'steamos',
+    [switch]$Uninstall,
+    [switch]$Reboot,
+    [switch]$NoReboot,
+    [string]$Package = '',
+    [switch]$NoKey,
+    [switch]$FromApp    # started from the app: keep the window open at the end
+)
+$ErrorActionPreference = 'Stop'
+$data = Join-Path $env:LOCALAPPDATA 'SteamLinkFullColour'
+$state = Join-Path $data 'headset.txt'
+
+function Read-State {
+    $s = @{}
+    if (Test-Path $state) {
+        foreach ($l in Get-Content $state) { if ($l -match '^([a-z_]+)=(.*)$') { $s[$Matches[1]] = $Matches[2] } }
+    }
+    return $s
+}
+function Save-State($s) {
+    New-Item -ItemType Directory -Force -Path $data | Out-Null
+    Set-Content -Encoding ASCII -Path $state -Value (($s.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }))
+}
+# ---- sign-in key ----
+$keyDir = Join-Path $data 'ssh'
+$key = Join-Path $keyDir 'id_ed25519'
+$keyName = "steam-link-full-colour@$($env:COMPUTERNAME -replace '[^A-Za-z0-9_.-]', '')"
+$base = @('-o', 'StrictHostKeyChecking=accept-new')
+function Get-SshArgs { if (-not $NoKey -and (Test-Path $key)) { return $base + @('-i', $key, '-o', 'IdentitiesOnly=yes') } return $base }
+function Get-PublicKey { return (Get-Content "$key.pub" | Select-Object -First 1).Trim() }
+function Test-Key($target) {
+    if ($NoKey -or -not (Test-Path $key)) { return $false }
+    & ssh.exe @(Get-SshArgs) -o BatchMode=yes -o ConnectTimeout=10 $target true 2>$null
+    return $LASTEXITCODE -eq 0
+}
+# Makes the key (once) and adds it to the Frame. Returns $true if the key works afterwards.
+function Initialize-Key($target) {
+    if ($NoKey) { return $false }
+    if (Test-Key $target) { Write-Host 'Signing in with this PC''s key (no password needed).'; return $true }
+    if (-not (Test-Path $key)) {
+        $kg = Get-Command ssh-keygen.exe -ErrorAction SilentlyContinue
+        if (-not $kg) { Write-Warning 'ssh-keygen is missing: continuing with the password.'; return $false }
+        New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
+        # Start-Process passes the command line as written, so -N "" reaches ssh-keygen as an empty passphrase
+        Start-Process -FilePath $kg.Source -ArgumentList "-q -t ed25519 -N `"`" -C $keyName -f `"$key`"" -NoNewWindow -Wait
+        if (-not (Test-Path "$key.pub")) { Write-Warning 'Could not make a key: continuing with the password.'; return $false }
+    }
+    $pub = Get-PublicKey
+    Write-Host ''
+    Write-Host 'Setting up a sign-in key so later installs need no password. Type the Frame password below (just this once).'
+    Write-Host "  The key stays on this PC ($keyDir) and is added to ~/.ssh/authorized_keys on the Frame."
+    Write-Host '  Anyone who can read your Windows files could use it to open a terminal on the Frame, like the password.'
+    Write-Host '  Remove from the Frame takes it off the Frame again.'
+    & ssh.exe @base $target "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF '$pub' ~/.ssh/authorized_keys || echo '$pub' >> ~/.ssh/authorized_keys)"
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not add the key on the Frame: continuing with the password.'; return $false }
+    if (Test-Key $target) { Write-Host 'Key set up: no more passwords for this Frame.' -ForegroundColor Green; return $true }
+    Write-Warning 'The Frame did not accept the key: continuing with the password.'
+    return $false
+}
+
+function Finish($code) {
+    if ($FromApp) { Write-Host ''; Read-Host 'Press Enter to close this window' | Out-Null }
+    exit $code
+}
+
+try {
+    $title = if ($Uninstall) { 'remove the headset part' } else { 'install the headset part' }
+    Write-Host "Steam Link Full Colour - $title" -ForegroundColor Cyan
+    $ssh = Get-Command ssh.exe -ErrorAction SilentlyContinue
+    $scp = Get-Command scp.exe -ErrorAction SilentlyContinue
+    if (-not $ssh -or -not $scp) { throw 'The Windows OpenSSH client is missing: Settings > System > Optional features > add "OpenSSH Client".' }
+
+    $s = Read-State
+    if (-not $Frame) {
+        $last = $s['frame']
+        $prompt = if ($last) { "Steam Frame address [$last]" } else { 'Steam Frame address (its name, e.g. steamframe.local, or its IP address)' }
+        $Frame = "$(Read-Host $prompt)".Trim()
+        if (-not $Frame) { $Frame = $last }
+        if (-not $Frame) { throw 'No address given.' }
+    }
+    $target = "$User@$Frame"
+    $rb = if ($Reboot) { ' --reboot' } elseif ($NoReboot) { ' --no-reboot' } else { '' }
+
+    if ($Uninstall) {
+        Write-Host ''
+        Write-Host 'This removes the headset part (~/.local/lib/slp and its Vulkan layer file) from the Frame, and this'
+        Write-Host 'PC''s sign-in key from ~/.ssh/authorized_keys there.'
+        Write-Host 'Steam Link Pyrowave uses the same headset part: if you also use Pyrowave, it stops working too.'
+        if ("$(Read-Host 'Remove it? [y/N]')".Trim() -notmatch '^[yY]') { Write-Host 'Nothing changed.'; Finish 0 }
+        $haveKey = Test-Key $target
+        if (-not $haveKey) { Write-Host "Connecting to $target (ssh asks for the Frame password)..." }
+        $unkey = ''
+        if (Test-Path "$key.pub") {
+            # the key line goes first: a reboot at the end of uninstall.sh ends the session
+            $pub = Get-PublicKey
+            $unkey = "f=~/.ssh/authorized_keys; if [ -f `$f ]; then (umask 077; grep -vxF '$pub' `$f > `$f.slfc; mv `$f.slfc `$f); fi; "
+        }
+        & ssh.exe @(Get-SshArgs) -t $target "$unkey[ -f ~/.local/lib/slp/uninstall.sh ] && bash ~/.local/lib/slp/uninstall.sh$rb || echo 'The headset part was not installed.'"
+        # a reboot ends the SSH session, so ssh may report the dropped connection (255)
+        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 255) { throw "Removing failed (ssh exit code $LASTEXITCODE; see the messages above)." }
+        $s['frame'] = $Frame; $s['version'] = ''; $s['removed'] = '1'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+        Save-State $s
+        Write-Host 'Headset part removed.' -ForegroundColor Green
+        Finish 0
+    }
+
+    $from = if ($Package) { $Package } else { Join-Path $PSScriptRoot 'frame' }
+    if (Test-Path -LiteralPath $from -PathType Leaf) { $pkg = Get-Item -LiteralPath $from }
+    else {
+        $pkg = Get-ChildItem -LiteralPath $from -Filter 'SteamLinkPyrowave-Frame-*.tar.gz' -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1
+    }
+    if (-not $pkg) { throw "The headset package is missing ($from\SteamLinkPyrowave-Frame-*.tar.gz). Reinstall Steam Link Full Colour." }
+    $version = $pkg.Name -replace '^SteamLinkPyrowave-Frame-', '' -replace '\.tar\.gz$', ''
+    $dir = $pkg.Name -replace '\.tar\.gz$', ''
+
+    Write-Host ''
+    Write-Host "Headset package $version. What it changes on the Frame:"
+    Write-Host '  - adds ~/.local/lib/slp (the decoder layer and its tools) and one Vulkan layer file in'
+    Write-Host '    ~/.local/share/vulkan/implicit_layer.d, both in your home folder'
+    Write-Host '  - with full colour on, Steam Link and the SteamVR compositor load that layer: it rebuilds the packed'
+    Write-Host '    full colour picture after decoding; normal streams pass straight through'
+    Write-Host '  - nothing in SteamOS, SteamVR or the system is changed; Remove (or ~/.local/lib/slp/uninstall.sh) undoes it'
+    Write-Host ''
+    if (-not (Initialize-Key $target)) { Write-Host "ssh asks for the Frame password twice: once to copy, once to install." }
+    Write-Host "Copying to $target..."
+    & scp.exe @(Get-SshArgs) $pkg.FullName "${target}:/tmp/$($pkg.Name)"
+    if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Is SSH turned on on the Frame, and is the address right? (see the steps on the Headset page)' }
+    $cmd = "set -e; cd /tmp && rm -rf '$dir' && tar -xzf '$($pkg.Name)' && bash '$dir/install.sh' --full-colour$rb; rm -rf '/tmp/$dir' '/tmp/$($pkg.Name)'"
+    Write-Host 'Installing on the Frame...'
+    & ssh.exe @(Get-SshArgs) -t $target $cmd
+    if ($LASTEXITCODE -ne 0 -and -not ($LASTEXITCODE -eq 255 -and -not $NoReboot)) {
+        throw "Install on the Frame failed (ssh exit code $LASTEXITCODE; see the messages above)."
+    }
+    $s['frame'] = $Frame; $s['version'] = $version; $s['removed'] = '0'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    Save-State $s
+    Write-Host ''
+    Write-Host 'Headset part installed with full colour on.' -ForegroundColor Green
+    Write-Host 'After the Frame has rebooted, start SteamVR and connect with Steam Link as usual.'
+    Finish 0
+} catch {
+    Write-Host ''
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    Finish 1
+}

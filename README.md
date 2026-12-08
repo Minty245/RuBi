@@ -5,69 +5,115 @@ Full-colour HEVC for Steam Link VR on the **Steam Frame**: colour at full resolu
 bleeding.
 
 The Frame's hardware video decoder only handles 4:2:0 HEVC, so the extra colour travels inside a taller 4:2:0 picture
-(about a third taller for 4:2:2, twice as tall for 4:4:4, 1.5x for 4:4:4 only where you look). The headset part rebuilds the full-colour picture before
-SteamVR's compositor shows it. Steam Link keeps doing everything else as usual: its foveation, eye tracking,
+(about a third taller for 4:2:2, twice as tall for 4:4:4, 1.5x for 4:4:4 only where you look). A small headset part
+rebuilds the full-colour picture before SteamVR's compositor shows it; it is included in the download and installed
+from the app. Steam Link keeps doing everything else as usual: its foveation, eye tracking,
 networking, pacing and bitrate setting. It is still HEVC, encoded by Steam Link's own NVENC session.
 
 **What you get**
 
 - 4:4:4 or 4:2:2 colour from Steam Link's HEVC stream, switchable live.
-- 4:4:4 only where you look (`444f`, new in 0.4.0): full colour in Steam Link's sharp gaze insets, Steam Link's own
-  4:2:0 around them. The same colour where it counts, for a picture 1.5x tall instead of 2x.
+- **4:4:4 Foveated** (`444f`, new in 0.4.0, the recommended mode): full colour in Steam Link's sharp gaze insets,
+  Steam Link's own 4:2:0 around them. The same colour where it counts, for a picture 1.5x tall instead of 2x.
 - Colour handled the way Steam Link handles it: its colour filter and luma adjustment, so thin coloured detail keeps
   its brightness.
 - Steam Link's foveation applied to the colour too (the bits still go where you look).
 - A 64x64 tiled 4:4:4 layout, so each area's colour is coded at that area's own quality.
-- Optional (0.4.0, all off by default): SLFC's own adaptive quantisation (cleaner flat areas, no extra encode time),
-  NVENC two-pass and AQ, and two in-memory Steam Link pacing switches (faster recovery after a hitch, no encoder reset
-  on a slow frame).
+- A desktop app (new in 1.0.0) for the settings, the live status and installing the headset part.
+- Optional, all off by default: SLFC's own adaptive quantisation (cleaner flat areas for about 0.1 ms), NVENC
+  two-pass and AQ, encoder preset/tuning/GPU-priority experiments, and two in-memory Steam Link pacing switches
+  (faster recovery after a hitch, no encoder reset on a slow frame).
 
-**Costs** (measured in Elite Dangerous, Steam Frame at 144 Hz)
+**Costs** (Steam Link's debug graph and the Frame's battery reading; VRChat, Steam Frame at 144 Hz, 832 wide, 10-bit,
+one PC; luma adjustment, adaptive quality and both pacing switches on, encoder settings stock)
 
-- Latency: about 0.5 to 3 ms more than stock HEVC, nearly all in decoding the taller picture on the Frame (less with
-  `444f`, whose picture is shorter).
-- Battery: the headset rebuilds each picture on its GPU, about 12-13 W against 9-10 W for stock HEVC (measured over
-  Wi-Fi; the real difference may be smaller, measurements to follow).
+| | Off | 4:2:2 | 4:4:4 Foveated | 4:4:4 |
+|---|---|---|---|---|
+| Total latency (debug graph) | 24.0 ms | 26.7 ms | 26.0 ms | 26.0 ms |
+| Encode | 1.6 ms | 2.8 ms | 2.2 ms | 2.7 ms |
+| Frame decode | 3.7 ms | 4.9 ms | 5.1 ms | 4.8 ms |
+
+- Latency: about 2 to 2.7 ms more than Off in every full colour mode, mostly from encoding the taller picture
+  (4:4:4 Foveated encodes fastest) and from decoding it on the Frame. Sending it changed by less than the run-to-run
+  noise. Steam Link's latency target (the debug graph's green line) stayed at about 31 ms in all four modes. Since
+  headset part 1.2.2 the colour rebuild runs during Steam Link's own wait before each frame is shown; before that,
+  full colour cost 3 to 5 ms.
+- Battery: 4:4:4 Foveated drew about 1.4 W more than Off (30 s each, same session). With Off the Frame's GPU stays at
+  its lowest clock, as with stock HEVC; the rebuild lifts it a step or two.
 - The taller picture needs more bits for the same detail; a higher Steam Link bandwidth target helps.
+- Your results depend on the PC, the game, the network and the bitrate. [Measuring it yourself](#measuring-it-yourself)
+  shows how to check on your setup.
 
 ## Requirements
 
 - Windows 10 or 11 PC with an **NVIDIA** GPU (Steam Link encodes with NVENC; this hooks that encoder).
 - SteamVR with Steam Link, and a Steam Frame.
-- On the Frame: the **[Steam Link Pyrowave](https://github.com/Minty245/Pyrowave-Steam-Link)** Frame package, version
-  1.1.0 or newer (1.2.0 or newer for `444f`), installed with full colour enabled. Its headset layer does the rebuilding for both projects. You do
-  not need to use the Pyrowave codec itself.
+- For installing the headset part from the PC: SSH turned on on the Frame (once, below) and the Windows OpenSSH
+  client (built into Windows 10 and 11).
 
 ## Install
 
-**Frame:** install the Steam Link Pyrowave Frame package with full colour (`./install.sh --full-colour`, or answer
-"y" in its `Install-Frame.cmd`), then reboot the Frame.
+Download `SteamLinkFullColour-PC-<version>.zip` from the release page and extract it.
 
-**PC:** download `SteamLinkFullColour-PC-<version>.zip` from the release page and extract it.
+**PC**
 
 1. Close SteamVR.
 2. If Steam Link Pyrowave's PC part is installed, turn it off: both hook the same encoder, and this driver stays
    inactive while Pyrowave's is loaded. Create an empty file `%TEMP%\slp_driver_disabled` (delete it to turn
    Pyrowave back on).
 3. Double-click `Install.cmd`. It installs to `%LOCALAPPDATA%\Programs\SteamLinkFullColour` (no administrator
-   rights) and registers the SteamVR driver.
-4. Start SteamVR and stream to the Frame as usual.
+   rights), registers the SteamVR driver, adds **Steam Link Full Colour** to the Start menu and an uninstall entry to
+   *Settings > Apps*, then opens the app on its Headset page.
+
+**Steam Frame** (once, and again after an update that ships a newer headset part)
+
+The headset part is Steam Link Pyrowave's Frame package (same author), shipped unchanged inside this download; the
+version is in `HEADSET_VERSION`. You do not need to use the Pyrowave codec, and there is nothing else to download.
+
+1. Turn SSH on, once: on the Frame, switch to Desktop Mode, open Konsole, type `passwd` to set a password (if you
+   haven't already), then `sudo systemctl enable --now sshd`.
+2. In the app, open **Headset** and press **Install or update on the Frame** (or double-click `Install-Frame.cmd`). A
+   window asks for the Frame's address (its name, or the IP address shown in the Frame's Wi-Fi settings) and the
+   Frame's password. You type it yourself; it is never stored. The first install also sets up an SSH sign-in key for
+   this PC (in `%LOCALAPPDATA%\SteamLinkFullColour\ssh`, added to `~/.ssh/authorized_keys` on the Frame), so later
+   updates need no password. Anyone who can read your Windows files could use that key to sign in to the Frame, as
+   with a saved password. **Remove from the Frame** takes it off again; `Install-Frame.cmd -NoKey` skips it.
+3. Say yes when it offers to reboot the Frame.
+
+Without SSH: copy `SteamLinkPyrowave-Frame-<version>.tar.gz` (in the package's `frame` folder, or attached to the
+release page) to the Frame, extract it in Desktop Mode and run `./install.sh --full-colour` in Konsole in that folder,
+then reboot.
+
+What it changes on the Frame: it adds `~/.local/lib/slp` and one Vulkan layer file
+(`~/.local/share/vulkan/implicit_layer.d/slp_layer.json`), both in your home folder. With full colour on, Steam Link
+and the SteamVR compositor load that layer; it rebuilds the packed picture after decoding, and normal streams pass
+straight through. Nothing in SteamOS, SteamVR or the system is changed. **Remove from the Frame** in the app (or
+`~/.local/lib/slp/uninstall.sh`) takes it out again, along with this PC's sign-in key. If you also use Steam Link
+Pyrowave, that removes its headset part too, since it is the same one.
+
+Then start SteamVR and stream to the Frame as usual.
 
 ## Settings
 
-Copy `settings.example.txt` to `%LOCALAPPDATA%\SteamLinkFullColour\settings.txt`. Changes apply within a second.
+The app (Start menu > **Steam Link Full Colour**) has every setting, shows what the driver is doing and the latency
+from Steam Link's own timing captures. It saves to `%LOCALAPPDATA%\SteamLinkFullColour\settings.txt`, which you can
+also edit by hand (`settings.example.txt` documents every line). Changes apply within a second unless noted.
 
-- `mode`: `422` (default), `444`, `444f`, or `off` (Steam Link's own 4:2:0 stream). 4:4:4 needs a stream whose width and
-  height are multiples of 64, with the doubled height at most 8192 (the Frame's decoder limit); otherwise
-  that stream uses 4:2:2.
+- `mode` (the app's **Colour** choice): `off` (Steam Link's own 4:2:0 stream), `422`, `444f` (**4:4:4 Foveated**,
+  recommended and the default since 1.0.0) or `444`. The taller picture has to fit the Frame's decoder (8192 tall):
+  `444f` (1.5x tall) handles streams up to 1344 wide and `444` (2x tall) up to 1024 wide, both in multiples of 64.
+  Wider streams use 4:2:2.
 - `mode=444f`: 4:4:4 only in the sharp area you're looking at (Steam Link's gaze insets), with Steam Link's own
-  4:2:0 around it. The picture is 1.5x tall instead of 2x, so there's less to encode, send and decode. Needs the
-  Steam Link Pyrowave Frame package 1.2.0 or newer on the headset (older ones show a scrambled picture). A stream
-  whose width isn't a multiple of 64, or that isn't Steam Link's usual four stacked views, uses 4:4:4.
+  4:2:0 around it. The picture is 1.5x tall instead of 2x, so there's less to encode and send, and it fits wider
+  streams. Needs the headset
+  part 1.2.0 or newer (the one shipped since 1.0.0; older ones show a scrambled picture). A stream
+  whose width isn't a multiple of 64, or that isn't Steam Link's usual four stacked views, uses 4:4:4 (or 4:2:2 if
+  it's too wide for that).
+- `luma_adjust`, `colour_qp` and `adaptive_strength` are in the app under Advanced > Colour fine tuning.
 - `luma_adjust`: `1` (default) keeps the brightness of thin coloured detail exact in 4:2:2.
 - `colour_qp`: a quality offset for the colour; positive spends fewer bits on colour, negative more.
 
-### Optional: picture quality (all off by default)
+### Optional: picture quality (all off by default; app: Stream > Quality)
 
 - `adaptive`: `1` turns on SLFC's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
   busy, detailed areas fewer, where the errors are hidden. It does the job of NVENC's `aq` in a small GPU pass instead
@@ -77,7 +123,21 @@ Copy `settings.example.txt` to `%LOCALAPPDATA%\SteamLinkFullColour\settings.txt`
 - `aq`: `1` turns on NVENC's spatial adaptive quantisation; `aq_strength` is `1`–`15` (`0` = NVENC's default).
 - Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start.
 
-### Optional: Steam Link pacing (all off by default)
+### Optional: encoder latency experiments (1.0.0, all off by default; app: Advanced > Encoder)
+
+At each stream start, `slfc.log` lists Steam Link's own encoder settings (`Steam Link's encoder: preset ..., tuning
+...`). Compare the Enc band in Steam Link's debug graph with each option on and off.
+
+- `preset`: `1`–`7` uses NVENC preset P1 (fastest) to P7 (best quality) instead of Steam Link's own (P2); `0` =
+  Steam Link's. Applies from the next stream start.
+- `tuning`: `ull` (ultra-low latency), `ll` (low latency) or `hq` instead of Steam Link's own; `0` = Steam Link's.
+  Applies from the next stream start.
+- `gpu_priority`: `-7`–`7`, the GPU priority of Steam Link's video work (its colour conversion and copies, and SLFC's
+  packing), so it doesn't wait behind the game when the GPU is busy; `0` = leave it. Switches live. Windows may
+  refuse values above 0; the log says so.
+- If NVENC refuses a preset or tuning, that stream runs with Steam Link's own settings (logged).
+
+### Optional: Steam Link pacing (all off by default; app: Stream > Smoothness)
 
 If another tool already changes Steam Link's pacing, turn each one on in one place only.
 
@@ -88,19 +148,42 @@ If another tool already changes Steam Link's pacing, turn each one on in one pla
   Steam Link's own code back, and so does restarting SteamVR. If a Steam Link update changes that code, the log says
   "not found" and Steam Link runs as normal.
 
+## Measuring it yourself
+
+To see what full colour costs on your own setup, compare modes in the same spot of the same game, a minute or so
+each, with nothing else changed:
+
+- **The app's Stream page** shows the stream latency (from the game's frame to the decoded picture on the Frame,
+  the same span as the debug graph's total) and the Frame's decode time, from Steam Link's own timing captures. Steam
+  Link writes one now and then during a stream (`vrlink_aftm_*.csv` in Steam's `logs` folder); the time of the last
+  one is shown, so wait for a new one after switching. The line under the figures also gives Steam Link's predicted
+  game-to-photon time, which adds the wait until the Frame's display shows the picture, so it reads much higher than
+  the debug graph's total. Compare either figure between modes, not one against the other.
+- **Steam Link's debug graph** shows the encode, network and decode bands live.
+- The app also shows SLFC's own share of each encode (usually well under 1 ms).
+
 ## Uninstall
 
-`Uninstall.cmd` in the extracted package. To switch it off without uninstalling, create an empty file
-`%TEMP%\slfc_off` (read when SteamVR starts).
+*Settings > Apps > Steam Link Full Colour*, or `Uninstall.cmd`. Settings, logs and the SSH key are kept (in
+`%LOCALAPPDATA%\SteamLinkFullColour`; delete that folder to remove them). The headset part stays on
+the Frame (it does nothing to normal streams); remove it first from the app's Headset page if you want it gone too.
+To switch full colour off without uninstalling, choose **Off** in the app, or create an empty file
+`%TEMP%\slfc_off` (read when SteamVR starts) to keep the driver from loading.
 
 ## Troubleshooting
 
-- **Logs:** PC `%LOCALAPPDATA%\SteamLinkFullColour\logs\slfc.log`; headset `/tmp/slp_layer/` ("HEVC FULL COLOUR"
-  lines).
-- **Scrambled or striped picture:** the Frame part is missing, too old (`444f` needs 1.2.0), or full colour is not
-  enabled on the headset. Set `mode=off` until it is.
-- **Is an option on?** `slfc.log` repeats the settings whenever `settings.txt` changes. `adaptive` also logs
-  `adaptive quantisation ready` once it runs, and the pacing switches log `[vrlink patch] ... on`.
+- **Logs:** PC `%LOCALAPPDATA%\SteamLinkFullColour\logs\slfc.log` (Advanced > Open the driver log in the app);
+  headset `/tmp/slp_layer/` ("HEVC FULL COLOUR" lines).
+- **Scrambled or striped picture:** the headset part is missing, too old (`444f` needs 1.2.0), or full colour is not
+  enabled on the headset, or the Frame wasn't rebooted after installing. Choose Off in the app, then install the
+  headset part from the Headset page.
+- **The app says the driver hasn't run:** start SteamVR with Steam Link. If it still says so, check that
+  `%TEMP%\slfc_off` doesn't exist and run `Install.cmd` again.
+- **The app warns that Steam Link Pyrowave is loaded:** both hook the same encoder; turn one of them off (see Install).
+- **The headset install can't connect:** check SSH is on (Install, step 1), the address (the Frame's Wi-Fi settings
+  show its IP address) and that the PC and Frame are on the same network.
+- **Is an option on?** The app shows the settings in force. `slfc.log` repeats them whenever they change; `adaptive`
+  also logs `adaptive quantisation ready` once it runs, and the pacing switches log `[vrlink patch] ... on`.
 - **Steam Link stops with "Frame N not in expected state":** a rare failure at stream start, seen when SteamVR, the
   stream and a game all start at once. Restart SteamVR. If it happens with a recent version, please open an issue
   with `slfc.log` and the time it happened.
@@ -123,10 +206,19 @@ If another tool already changes Steam Link's pacing, turn each one on in one pla
 
 ## Building
 
-From Linux with MinGW-w64: `./build.sh` produces `dist/SteamLinkFullColour-PC-<version>.zip`.
+From Linux (Ubuntu 24.04) with MinGW-w64, cmake and ninja:
+
+```
+scripts/ci-deps.sh ~/deps          # FreeType + RmlUi for the app, once
+RMLUI_PREFIX=~/deps/win ./build.sh  # -> dist/SteamLinkFullColour-PC-<version>.zip
+```
+
+`build.sh` downloads the Steam Link Pyrowave Frame release named in `HEADSET_VERSION` once (into `build/frame`) and
+ships it unchanged; `FRAME_PACKAGE=<file>` uses a local one instead. On Linux, `app/` also builds `slfc_preview`, an
+offscreen harness that renders the app's pages to an image.
 
 The GitHub workflow (`.github/workflows/build.yml`) builds on every push (the package is under the run's Artifacts),
-and on a published release builds the tag and attaches the package to the release.
+and on a published release builds the tag and attaches the PC package and the headset package to the release.
 
 ## AI disclosure
 
@@ -136,6 +228,8 @@ Report problems through the issue tracker like any other bug.
 
 ## Credits and licence
 
-MIT licensed (see `LICENSE`). `pc/third_party/nvenc/nvEncodeAPI.h` is NVIDIA's NVENC API header (MIT-style licence,
+MIT licensed (see `LICENSE`). The app is based on Steam Link Pyrowave's settings app and uses RmlUi (MIT), FreeType
+(FTL) and the Inter and JetBrains Mono fonts (OFL); the headset part is Steam Link Pyrowave's Frame package (MIT, with
+its own notices). See `installer/THIRD_PARTY_NOTICES.txt`. `pc/third_party/nvenc/nvEncodeAPI.h` is NVIDIA's NVENC API header (MIT-style licence,
 see the header) from FFmpeg's nv-codec-headers; `pc/third_party/openvr` is Valve's OpenVR driver header (BSD-3, see
 `OPENVR_LICENSE.txt`). Not affiliated with Valve or NVIDIA.

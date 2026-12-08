@@ -1,6 +1,7 @@
 # Builds the PC package on every push and pull request (downloadable from the run's Artifacts).
 # Publishing a GitHub release builds that release's tag and attaches the package to it, named after the tag
-# (v0.4.0 -> SteamLinkFullColour-PC-0.4.0.zip).
+# (v1.0.0 -> SteamLinkFullColour-PC-1.0.0.zip), plus the headset package it ships (the Steam Link Pyrowave release
+# named in HEADSET_VERSION), so the headset part can also be downloaded on the Frame from this release page.
 name: Build
 
 on:
@@ -23,7 +24,18 @@ jobs:
       - name: Toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends mingw-w64 zip
+          sudo apt-get install -y -qq --no-install-recommends mingw-w64 ninja-build cmake zip
+
+      - name: Cache dependencies
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: ~/deps
+          key: deps-ubuntu-24.04-${{ hashFiles('scripts/ci-deps.sh', 'cmake/x86_64-w64-mingw32.cmake') }}
+
+      - name: Dependencies (FreeType, RmlUi)
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: scripts/ci-deps.sh ~/deps
 
       - name: Version
         run: |
@@ -36,15 +48,15 @@ jobs:
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
       - name: Build
-        run: ./build.sh
+        run: RMLUI_PREFIX=~/deps/win ./build.sh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SteamLinkFullColour-PC-${{ env.VERSION }}
-          path: dist/*.zip
+          name: SteamLinkFullColour-${{ env.VERSION }}
+          path: dist/*.*
 
       - name: Attach to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.zip --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.zip dist/*.tar.gz --clobber
