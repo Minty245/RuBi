@@ -8,7 +8,8 @@
   app (or `Install-Frame.cmd`) over SSH with full colour on, and attached to each release for installing on the
   headset itself. The installer adds a Start menu shortcut and a Settings > Apps entry. **4:4:4 Foveated (`444f`) is
   now the default** (was 4:2:2); a `mode` line in an existing settings.txt is kept. It needs the headset part 1.2.0 or
-  newer (1.0.0 ships 1.2.1): update the headset from the app's Headset page.
+  newer (1.0.0 ships 1.2.2, whose full colour rebuild no longer adds to Steam Link's decode time: full colour costs about
+  2 ms instead of 3–5): update the headset from the app's Headset page.
 - **0.5.0** (not released on its own; part of 1.0.0): encoder latency experiments, all off by default. At each stream
   start the log lists Steam Link's own encoder settings (preset, tuning, multi-pass, lookahead, AQ, P interval, VBV).
   `preset` (P1-P7) and `tuning` (ull / ll / hq) replace Steam Link's from the next stream start, falling back to its

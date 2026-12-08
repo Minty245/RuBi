@@ -24,12 +24,13 @@ networking, pacing and bitrate setting. It is still HEVC, encoded by Steam Link'
   two-pass and AQ, encoder preset/tuning/GPU-priority experiments, and two in-memory Steam Link pacing switches
   (faster recovery after a hitch, no encoder reset on a slow frame).
 
-**Costs** (measured in Elite Dangerous, Steam Frame at 144 Hz, 768 wide, 10-bit; one PC, one game)
+**Costs** (measured with 4:4:4 Foveated against Off in Steam Link's debug graph, VRChat, Steam Frame at 144 Hz,
+832 wide, 10-bit; one PC)
 
-- Latency: about 3 to 5 ms more than stock HEVC (23 to 24.5 ms total against 19.7 ms in Steam Link's debug graph).
-  Most of it is the Frame's decode (+2 ms, about 1.5 ms of which is the colour rebuild, a fixed cost), then encoding
-  the taller picture (+0.7 ms) and sending it (+0.6 ms). `444f` and `444` measured the same; `444f`'s gain is bitrate
-  and headset power, not latency.
+- Latency: about 2 ms more than stock HEVC (24.5 ms total against 22.4 ms in one scene). Encoding the taller picture
+  adds about 0.6 ms, sending it 0.3–0.5 ms, and the Frame's decode about 1 ms. The colour rebuild on the headset runs
+  alongside Steam Link's own wait before showing each frame, so it barely counts (since headset part 1.2.2; before
+  that, full colour cost 3–5 ms). `444f` and `444` measured the same; `444f`'s gain is bitrate and headset power.
 - Battery: the headset rebuilds each picture on its GPU, about 12-13 W against 9-10 W for stock HEVC (measured over
   Wi-Fi; the real difference may be smaller, measurements to follow).
 - The taller picture needs more bits for the same detail; a higher Steam Link bandwidth target helps.
