@@ -65,8 +65,11 @@ version is in `HEADSET_VERSION`. You do not need to use the Pyrowave codec, and 
 1. Turn SSH on, once: on the Frame, switch to Desktop Mode, open Konsole, type `passwd` to set a password (if you
    haven't already), then `sudo systemctl enable --now sshd`.
 2. In the app, open **Headset** and press **Install or update on the Frame** (or double-click `Install-Frame.cmd`). A
-   window asks for the Frame's address (its name, or the IP address shown in the Frame's Wi-Fi settings) and ssh asks
-   for the password twice, once to copy and once to install. You type it yourself; it is never stored.
+   window asks for the Frame's address (its name, or the IP address shown in the Frame's Wi-Fi settings) and the
+   Frame's password. You type it yourself; it is never stored. The first install also sets up an SSH sign-in key for
+   this PC (in `%LOCALAPPDATA%\SteamLinkFullColour\ssh`, added to `~/.ssh/authorized_keys` on the Frame), so later
+   updates need no password. Anyone who can read your Windows files could use that key to sign in to the Frame, as
+   with a saved password. **Remove from the Frame** takes it off again; `Install-Frame.cmd -NoKey` skips it.
 3. Say yes when it offers to reboot the Frame.
 
 Without SSH: copy `SteamLinkPyrowave-Frame-<version>.tar.gz` (in the package's `frame` folder, or attached to the
@@ -77,8 +80,8 @@ What it changes on the Frame: it adds `~/.local/lib/slp` and one Vulkan layer fi
 (`~/.local/share/vulkan/implicit_layer.d/slp_layer.json`), both in your home folder. With full colour on, Steam Link
 and the SteamVR compositor load that layer; it rebuilds the packed picture after decoding, and normal streams pass
 straight through. Nothing in SteamOS, SteamVR or the system is changed. **Remove from the Frame** in the app (or
-`~/.local/lib/slp/uninstall.sh`) takes it out again; if you also use Steam Link Pyrowave, that removes its headset part
-too, since it is the same one.
+`~/.local/lib/slp/uninstall.sh`) takes it out again, along with this PC's sign-in key. If you also use Steam Link
+Pyrowave, that removes its headset part too, since it is the same one.
 
 Then start SteamVR and stream to the Frame as usual.
 
@@ -148,7 +151,8 @@ each, with nothing else changed:
 
 ## Uninstall
 
-*Settings > Apps > Steam Link Full Colour*, or `Uninstall.cmd`. Settings and logs are kept. The headset part stays on
+*Settings > Apps > Steam Link Full Colour*, or `Uninstall.cmd`. Settings, logs and the SSH key are kept (in
+`%LOCALAPPDATA%\SteamLinkFullColour`; delete that folder to remove them). The headset part stays on
 the Frame (it does nothing to normal streams); remove it first from the app's Headset page if you want it gone too.
 To switch full colour off without uninstalling, choose **Off** in the app, or create an empty file
 `%TEMP%\slfc_off` (read when SteamVR starts) to keep the driver from loading.

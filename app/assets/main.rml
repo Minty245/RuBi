@@ -153,6 +153,9 @@
 						<p>Then press Install. A window opens and asks for the Frame's address (its name or IP address, shown in
 							the Frame's Wi-Fi settings) and the password. You type the password there yourself; it is never
 							stored. The Frame reboots at the end: say yes.</p>
+						<p>The first install also sets up a sign-in key for this PC (kept in your Windows user folder), so later
+							updates need no password. Anyone who can read your Windows files could use it to sign in to the
+							Frame, just as with the password. Remove from the Frame takes the key off the Frame too.</p>
 						<p>Everything goes in your home folder on the Frame (~/.local/lib/slp and one Vulkan layer file). Nothing
 							in SteamOS or SteamVR is changed, and Remove takes it all out again.</p>
 						<p>No SSH? Copy the package (Show the package) to the Frame, extract it in Desktop Mode and run

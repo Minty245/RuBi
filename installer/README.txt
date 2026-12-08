@@ -11,7 +11,9 @@ Install
     Start menu and opens the app.
  4. Headset part, once: turn SSH on on the Frame (Desktop Mode, Konsole: "passwd", then
     "sudo systemctl enable --now sshd"), then in the app open Headset > Install or update on the Frame (or run
-    Install-Frame.cmd). You type the Frame password yourself; it is never stored. Reboot the Frame when asked.
+    Install-Frame.cmd). You type the Frame password yourself; it is never stored. The first install sets up an SSH
+    sign-in key for this PC (%LOCALAPPDATA%\SteamLinkFullColour\ssh) so later updates need no password; Remove from
+    the Frame takes it off the Frame again. Reboot the Frame when asked.
     Without SSH: copy frame\SteamLinkPyrowave-Frame-<version>.tar.gz to the Frame, extract it in Desktop Mode and run
     ./install.sh --full-colour in that folder.
  5. Stream to the Frame as usual (HEVC).
