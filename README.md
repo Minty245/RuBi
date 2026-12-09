@@ -240,6 +240,13 @@ scripts/ci-deps.sh ~/deps          # FreeType + RmlUi for the app, once
 RMLUI_PREFIX=~/deps/win ./build.sh  # -> dist/RuBi-PC-<version>.zip
 ```
 
+**The app's wording** lives in `app/assets/text.txt`, one `key = text` line per sentence (setting names and
+descriptions, latency tags, colour modes, card titles, the Headset page, status messages). Edit it in any text editor;
+a running app picks changes up within a second, so you can try wording against the installed copy
+(`%LOCALAPPDATA%\Programs\RuBi\app\RuBi\assets\text.txt`) and then copy the file into the repo. Keys missing from
+the file fall back to the built-in English in `app/src/ui.cpp`. `rubi_preview --dump-text <file>` writes a complete
+file (useful after adding a setting).
+
 `build.sh` downloads the Steam Link Pyrowave Frame release named in `HEADSET_VERSION` once (into `build/frame`) and
 ships it unchanged; `FRAME_PACKAGE=<file>` uses a local one instead. On Linux, `app/` also builds `rubi_preview`, an
 offscreen harness that renders the app's pages to an image.

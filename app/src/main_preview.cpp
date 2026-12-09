@@ -1,4 +1,5 @@
 // RuBi app - Linux preview harness (GLFW + GL3), used to screenshot and test the UI under Xvfb.
+//   rubi_preview --dump-text text.txt   (writes the app's text file)
 //   rubi_preview [--show id] [--size WxH] [--scale s] [--click x,y]... [--drag x0,y0,x1,y1] --out f.ppm
 //   $RUBI_DATA_DIR: settings and logs; $RUBI_INSTALL_DIR: the install folder (frame\ package)
 // SPDX-License-Identifier: MIT
@@ -23,7 +24,7 @@
 
 int main(int argc, char **argv)
 {
-    std::string mode = "desktop", show, out = "out.ppm", assets = "assets";
+    std::string mode = "desktop", show, out = "out.ppm", assets = "assets", dump;
     int w = 1180, h = 780;
     float scale = 1.0f;
     struct Act { char kind; float a, b, c, d; };
@@ -33,6 +34,7 @@ int main(int argc, char **argv)
         auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
         if (a == "--mode") mode = next();
         else if (a == "--show") show = next();
+        else if (a == "--dump-text") dump = next();
         else if (a == "--out") out = next();
         else if (a == "--assets") assets = next();
         else if (a == "--size") sscanf(next().c_str(), "%dx%d", &w, &h);
@@ -82,6 +84,7 @@ int main(int argc, char **argv)
     hooks.version = "1.0.0";
     rubi::App app(ctx, assets, hooks);
     if (!app.ok()) { fprintf(stderr, "document failed to load\n"); return 1; }
+    if (!dump.empty()) return app.dump_texts(dump) ? 0 : 1;
     if (!show.empty()) app.show(show);
 
     auto frame = [&]() {

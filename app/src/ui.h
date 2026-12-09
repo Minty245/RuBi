@@ -27,6 +27,7 @@ public:
     bool tick();             // polls files; true if the page needs a redraw
     void update_context();   // Context::Update without treating layout changes as user input
     void show(const std::string &section);
+    bool dump_texts(const std::string &path) const;   // writes every text as a text.txt (built-in or current wording)
 
 private:
     struct Impl;

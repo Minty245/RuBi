@@ -94,7 +94,7 @@
 	<div id="nav">
 		<div id="brand" class="row">
 			<img src="logo.tga"/>
-			<div class="col"><div class="name">RuBi</div><div class="sub">Full colour for Steam Link</div></div>
+			<div class="col"><div class="name" t="rml.brand.name">RuBi</div><div class="sub" t="rml.brand.tagline">Full colour for Steam Link</div></div>
 		</div>
 		<div class="navb row" data-for="n : nav" data-class-on="n.on" data-event-click="section(n.id)">
 			<span class="dot"></span><span>{{n.label}}</span>
@@ -125,12 +125,12 @@
 					</div>
 				</div>
 				<div class="latline" data-if="latency_line != ''">{{latency_line}}</div>
-				<div class="note" data-if="notice != ''">Driver: {{notice}}</div>
+				<div class="note" data-if="notice != ''">{{notice}}</div>
 
 				<div class="card" id="modes">
 					<div class="head">
-						<h2>Colour</h2>
-						<div class="sub">Switches within a second, while streaming. Needs the headset part (Headset page).</div>
+						<h2 t="rml.colour.title">Colour</h2>
+						<div class="sub" t="rml.colour.description">Switches within a second, while streaming. Needs the headset part (Headset page).</div>
 					</div>
 					<div class="segrow">
 						<div class="segs">
@@ -150,38 +150,38 @@
 			<div data-if="section == 'headset'">
 				<div class="card">
 					<div class="head">
-						<h2>On the Steam Frame</h2>
-						<div class="sub">Full colour pictures are rebuilt on the headset by a small add-on from Steam Link Pyrowave
+						<h2 t="rml.headset.title">On the Steam Frame</h2>
+						<div class="sub" t="rml.headset.description">Full colour pictures are rebuilt on the headset by a small add-on from Steam Link Pyrowave
 							(the same author). It is included here, so there is nothing else to download.</div>
 					</div>
 					<div class="body">
 						<p class="strong">{{headset_line}}</p>
 						<p>{{headset_sub}}</p>
 						<div class="row" style="margin-top: 6dp;">
-							<div class="btn primary" data-if="can_install" data-event-click="action('install')">Install or update on the Frame</div>
-							<div class="btn" data-event-click="action('uninstall')">Remove from the Frame</div>
-							<div class="btn" data-event-click="action('frame_folder')">Show the package</div>
+							<div class="btn primary" data-if="can_install" data-event-click="action('install')" t="rml.headset.install_button">Install or update on the Frame</div>
+							<div class="btn" data-event-click="action('uninstall')" t="rml.headset.remove_button">Remove from the Frame</div>
+							<div class="btn" data-event-click="action('frame_folder')" t="rml.headset.package_button">Show the package</div>
 						</div>
 					</div>
 				</div>
 				<div class="card">
-					<div class="head"><h2>Before the first install</h2></div>
+					<div class="head"><h2 t="rml.ssh.title">Before the first install</h2></div>
 					<div class="body">
-						<p>The install copies the package to the Frame over SSH. Turn SSH on once, on the Frame:</p>
+						<p t="rml.ssh.intro">The install copies the package to the Frame over SSH. Turn SSH on once, on the Frame:</p>
 						<ol>
-							<li>1. Switch the Frame to Desktop Mode and open Konsole.</li>
-							<li>2. Type <span class="mono">passwd</span> and choose a password (skip this if you already have one).</li>
-							<li>3. Type <span class="mono">sudo systemctl enable --now sshd</span></li>
+							<li t="rml.ssh.step1">1. Switch the Frame to Desktop Mode and open Konsole.</li>
+							<li t="rml.ssh.step2">2. Type <span class="mono">passwd</span> and choose a password (skip this if you already have one).</li>
+							<li t="rml.ssh.step3">3. Type <span class="mono">sudo systemctl enable --now sshd</span></li>
 						</ol>
-						<p>Then press Install. A window opens and asks for the Frame's address (its name or IP address, shown in
+						<p t="rml.ssh.install">Then press Install. A window opens and asks for the Frame's address (its name or IP address, shown in
 							the Frame's Wi-Fi settings) and the password. You type the password there yourself; it is never
 							stored. The Frame reboots at the end: say yes.</p>
-						<p>The first install also sets up a sign-in key for this PC (kept in your Windows user folder), so later
+						<p t="rml.ssh.key">The first install also sets up a sign-in key for this PC (kept in your Windows user folder), so later
 							updates need no password. Anyone who can read your Windows files could use it to sign in to the
 							Frame, just as with the password. Remove from the Frame takes the key off the Frame too.</p>
-						<p>Everything goes in your home folder on the Frame (~/.local/lib/slp and one Vulkan layer file). Nothing
+						<p t="rml.ssh.changes">Everything goes in your home folder on the Frame (~/.local/lib/slp and one Vulkan layer file). Nothing
 							in SteamOS or SteamVR is changed, and Remove takes it all out again.</p>
-						<p>No SSH? Copy the package (Show the package) to the Frame, extract it in Desktop Mode and run
+						<p t="rml.ssh.no_ssh">No SSH? Copy the package (Show the package) to the Frame, extract it in Desktop Mode and run
 							<span class="mono">./install.sh --full-colour</span> in Konsole in that folder.</p>
 					</div>
 				</div>
@@ -190,10 +190,10 @@
 			<!-- Advanced -->
 			<div data-if="section == 'advanced'">
 				<div class="row actions">
-					<div class="btn" data-event-click="action('log')">Open the driver log</div>
-					<div class="btn" data-event-click="action('file')">Open settings file</div>
-					<div class="btn" data-event-click="action('steam_logs')">Steam logs</div>
-					<div class="btn danger" data-event-click="action('reset_all')">Reset to defaults</div>
+					<div class="btn" data-event-click="action('log')" t="rml.advanced.log_button">Open the driver log</div>
+					<div class="btn" data-event-click="action('file')" t="rml.advanced.settings_button">Open settings file</div>
+					<div class="btn" data-event-click="action('steam_logs')" t="rml.advanced.steam_logs_button">Steam logs</div>
+					<div class="btn danger" data-event-click="action('reset_all')" t="rml.advanced.reset_button">Reset to defaults</div>
 				</div>
 			</div>
 
@@ -222,7 +222,7 @@
 						<div class="switch" data-class-on="r.on" data-event-click="toggle(r.key)"><div class="knob"/></div>
 					</div>
 					<div class="rb">
-						<div class="rbtn" data-if="r.btn != ''" data-class-mine="r.btn == 'Mine'" data-event-click="rowreset(r.key)">{{r.btn}}</div>
+						<div class="rbtn" data-if="r.btn != ''" data-class-mine="r.btn == 'Mine'" data-event-click="rowreset(r.key)">{{r.btnl}}</div>
 					</div>
 				</div>
 			</div>

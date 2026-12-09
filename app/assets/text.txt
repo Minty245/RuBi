@@ -1,0 +1,140 @@
+# RuBi app text. One line per text: key = text. Lines starting with # are comments.
+# Edit the text after "=" and save: the app picks it up within a second (no restart). A key that is missing
+# or misspelled falls back to the built-in English. {name} parts are filled in by the app, keep them as they are.
+# Page text (rml.*) may use RmlUi markup, e.g. <span class="mono">passwd</span>; write &lt; for a plain <.
+# Save as UTF-8 (Notepad's default).
+
+# ---- Pages (left-hand menu and page titles)
+page.picture.nav = Stream
+page.picture.title = Stream
+page.headset.nav = Headset
+page.headset.title = Headset part
+page.advanced.nav = Advanced
+page.advanced.title = Advanced
+
+# ---- Colour modes (Stream page): button label, description, latency tag
+mode.off.label = Off
+mode.off.description = Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched, so adaptive quality and GPU priority do nothing either. The pacing switches and encoder options still apply.
+mode.off.latency = Latency: none (stock Steam Link)
+mode.422.label = 4:2:2
+mode.422.description = Twice the colour detail of a normal stream, everywhere.
+mode.422.latency = Latency: mild, about +2.7 ms over Off
+mode.444f.label = 4:4:4 Foveated
+mode.444f.description = Recommended, and the default. Full colour detail in the sharp area where you look, Steam Link's normal colour around it. The same colour where it counts as 4:4:4, for less bitrate and headset work. Streams up to 1344 wide; wider ones use 4:2:2.
+mode.444f.latency = Latency: mild, about +2 ms over Off · headset battery about +1.4 W
+mode.444.label = 4:4:4
+mode.444.description = Full colour detail everywhere, for the most bitrate and headset work. Streams up to 1024 wide; wider ones use 4:2:2.
+mode.444.latency = Latency: mild, about +2 ms over Off
+
+# ---- Cards (titles and the line under them)
+card.quality.title = Quality
+card.quality.description = Optional, all off by default. Adaptive quality is the one to try first: it costs almost no time.
+card.smoothness.title = Smoothness
+card.smoothness.description = Optional changes to Steam Link's own pacing, the same ones Steam Link Pyrowave offers, made in memory while Steam Link runs. If another tool already changes Steam Link's pacing, set these in one place only.
+card.colour_tuning.title = Colour fine tuning
+card.colour_tuning.description = Live. The defaults are a good place to stay.
+card.encoder.title = Encoder
+card.encoder.description = Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade latency for quality. Options marked "next stream start" need the stream restarted (reconnect the Frame or restart SteamVR) before they do anything.
+
+# ---- Settings: name, description, latency tag (in the order they appear)
+setting.adaptive.name = Adaptive quality
+setting.adaptive.description = Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off). Use this or NVENC's AQ below, not both.
+setting.adaptive.latency = Latency: low, about +0.1 ms
+setting.two_pass.name = Two-pass encoding
+setting.two_pass.description = A quick quarter-size first look at each frame before encoding it: better bit allocation, but more encode time (measured with colour Off; likely more with the taller full colour picture). Next stream start.
+setting.two_pass.latency = Latency: mild, +0.7 ms encode or more
+setting.aq.name = NVENC adaptive quantisation
+setting.aq.description = NVENC's own adaptive quality: much slower than Adaptive quality above (measured in a detailed Half-Life: Alyx scene). Use one or the other. Next stream start.
+setting.aq.latency = Latency: high, about +5.5 ms
+setting.aq_strength.name = NVENC AQ strength
+setting.aq_strength.description = 1 to 15; Auto lets NVENC choose.
+setting.faster_recovery.name = Faster stall recovery
+setting.faster_recovery.description = After a hitch, Steam Link's pacing climbs back to full rate about 4x faster. Live; changed in memory, never in Steam Link's files.
+setting.faster_recovery.latency = Latency: none
+setting.no_slow_reset.name = No reset on a slow frame
+setting.no_slow_reset.description = Steam Link restarts its encoder (with a keyframe) when a frame takes over 10 ms to hand to NVENC. This skips that restart. Live; in memory only.
+setting.no_slow_reset.latency = Latency: none
+setting.luma_adjust.name = Luma adjustment
+setting.luma_adjust.description = Corrects each pixel's brightness for how the headset rebuilds colour, so saturated edges and thin coloured lines don't turn dark. Used with 4:2:2; costs no bitrate.
+setting.luma_adjust.latency = Latency: none on its own
+setting.colour_qp.name = Colour quality offset
+setting.colour_qp.description = Shifts bits between colour and brightness in the packed picture. Positive gives colour fewer bits and brightness more; negative the other way. 0 is a good start.
+setting.colour_qp.latency = Latency: none
+setting.adaptive_strength.name = Adaptive strength
+setting.adaptive_strength.description = How far adaptive quality moves bits around. 1.0 is the default; try 0.5 to 1.5.
+setting.adaptive_strength.latency = Latency: none on its own
+setting.gpu_priority.name = GPU priority
+setting.gpu_priority.description = The priority of Steam Link's video work on the GPU, so it waits less behind the game. 0 leaves it alone. Live, with a full colour mode on (not with Off). Windows may refuse values above 0 (the log says so).
+setting.gpu_priority.latency = Latency: not measured yet
+setting.preset.name = Encoder preset
+setting.preset.description = NVENC speed/quality preset. Steam Link uses P2; P1 is a little faster, higher numbers are slower and sharper. Next stream start.
+setting.preset.latency = Latency: not measured yet
+setting.tuning.name = Encoder tuning
+setting.tuning.description = Steam Link already uses ultra-low-latency. Other tunings are slower. Next stream start.
+setting.tuning.latency = Latency: not measured yet
+
+# ---- Page text from main.rml (Colour card, Headset page, buttons)
+rml.brand.name = RuBi
+rml.brand.tagline = Full colour for Steam Link
+rml.colour.title = Colour
+rml.colour.description = Switches within a second, while streaming. Needs the headset part (Headset page).
+rml.headset.title = On the Steam Frame
+rml.headset.description = Full colour pictures are rebuilt on the headset by a small add-on from Steam Link Pyrowave (the same author). It is included here, so there is nothing else to download.
+rml.headset.install_button = Install or update on the Frame
+rml.headset.remove_button = Remove from the Frame
+rml.headset.package_button = Show the package
+rml.ssh.title = Before the first install
+rml.ssh.intro = The install copies the package to the Frame over SSH. Turn SSH on once, on the Frame:
+rml.ssh.step1 = 1. Switch the Frame to Desktop Mode and open Konsole.
+rml.ssh.step2 = 2. Type <span class="mono">passwd</span> and choose a password (skip this if you already have one).
+rml.ssh.step3 = 3. Type <span class="mono">sudo systemctl enable --now sshd</span>
+rml.ssh.install = Then press Install. A window opens and asks for the Frame's address (its name or IP address, shown in the Frame's Wi-Fi settings) and the password. You type the password there yourself; it is never stored. The Frame reboots at the end: say yes.
+rml.ssh.key = The first install also sets up a sign-in key for this PC (kept in your Windows user folder), so later updates need no password. Anyone who can read your Windows files could use it to sign in to the Frame, just as with the password. Remove from the Frame takes the key off the Frame too.
+rml.ssh.changes = Everything goes in your home folder on the Frame (~/.local/lib/slp and one Vulkan layer file). Nothing in SteamOS or SteamVR is changed, and Remove takes it all out again.
+rml.ssh.no_ssh = No SSH? Copy the package (Show the package) to the Frame, extract it in Desktop Mode and run <span class="mono">./install.sh --full-colour</span> in Konsole in that folder.
+rml.advanced.log_button = Open the driver log
+rml.advanced.settings_button = Open settings file
+rml.advanced.steam_logs_button = Steam logs
+rml.advanced.reset_button = Reset to defaults
+
+# ---- Figures, status and messages
+mode.444f.label = 4:4:4 Foveated
+value.auto = Auto
+value.steam_links = Steam Link's
+value.tuning_ull = Ultra low latency
+value.tuning_ll = Low latency
+value.tuning_hq = High quality
+value.leave = Leave
+value.on = On
+value.off = Off
+button.default = Default
+button.mine = Mine
+unit.ms = ms
+stat.latency.name = Stream latency
+stat.latency.note = game to decoded, as in the debug graph · {time}
+stat.latency.waiting = after Steam Link's next timing capture
+stat.pc.name = Full colour on the PC
+stat.pc.note = of each encode · max {max} ms
+stat.pc.idle = added to each encode
+stat.decode.name = Headset decode
+stat.decode.note = incl. the colour rebuild
+stat.stream.name = Stream
+stat.stream.idle = Steam Link's picture size
+latency.line = Steam Link timing capture, {time} (medians): PC {pc} ms · network {network} · headset decode {decode} · {decoded} ms game to decoded. Steam Link expects the Frame to show it {display} ms after that ({photon} ms game to photon). Compare modes in the same spot.
+warning.no_driver = The driver hasn't run yet. Start SteamVR with Steam Link: the driver loads with it.
+warning.pyrowave = Steam Link Pyrowave is also installed and loaded, so RuBi is staying out of the way. Use one or the other: disable one of them in SteamVR's Startup / Shutdown > Manage Add-ons.
+notice.driver = Driver: {message}
+status.streaming = Streaming
+status.not_streaming = Not streaming
+status.no_driver = Driver not started yet
+status.streaming.note = Settings apply within a second.
+status.streaming.note_mode = {mode}. Settings apply within a second.
+status.idle.note = Settings are saved and apply when a stream starts.
+headset.removed = Removed from the headset on {when}.
+headset.installed = Version {version} installed from this PC on {when}.
+headset.not_installed = Not installed from this PC yet.
+headset.package_missing = The headset package is missing from this install. Reinstall RuBi.
+headset.update = This PC has version {bundled}: install it to update the headset.
+headset.current = This PC has version {bundled}.
+about = App and driver {version}{driver_note}. Headset part: Steam Link Pyrowave's Frame package {bundled}.
+about.driver_note =  (the driver that last ran was {driver}: restart SteamVR)

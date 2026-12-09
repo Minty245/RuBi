@@ -31,7 +31,7 @@ A="$OUT/app/RuBi"
 mkdir -p "$A/assets/fonts" "$A/licenses"
 cp build/app/RuBi.exe "$A/"
 x86_64-w64-mingw32-strip "$A/RuBi.exe"
-cp app/assets/main.rml app/assets/app.rcss app/assets/logo.tga "$A/assets/"
+cp app/assets/main.rml app/assets/app.rcss app/assets/logo.tga app/assets/text.txt "$A/assets/"
 cp app/assets/fonts/*.ttf app/assets/fonts/*.txt "$A/assets/fonts/"
 cp app/third_party/rmlui_backends/LICENSE-RmlUi.txt app/third_party/licenses/*.txt "$A/licenses/"
 
