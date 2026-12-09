@@ -69,7 +69,15 @@
 		.seg.rec.on { color: #0b0b0f; }
 		.recdot { width: 6dp; height: 6dp; border-radius: 3dp; background-color: #ff7eb6; margin-left: 8dp; }
 		.seg.on .recdot { background-color: #0b0b0f; }
-		#modes .desc { font-size: 13dp; color: #a3a3b2; line-height: 20dp; padding: 0 20dp 18dp 20dp; }
+		#modes .desc { font-size: 13dp; color: #a3a3b2; line-height: 20dp; padding: 0 20dp 10dp 20dp; }
+		#modes .mcost { padding: 0 20dp 18dp 20dp; }
+		/* latency cost tags (README "What each setting costs"): none/low mint-grey, mild amber, high pink */
+		.cost { display: inline-block; margin-top: 6dp; padding: 2dp 8dp; border-radius: 6dp; font-size: 11dp; font-weight: 500;
+		        color: #a3a3b2; background-color: #1b1b24; border-width: 1dp; border-color: #2a2a36; }
+		.cost.none { color: #8fd9cb; border-color: #4fe0c833; background-color: #4fe0c80f; }
+		.cost.low { color: #4fe0c8; border-color: #4fe0c859; background-color: #4fe0c814; }
+		.cost.mild { color: #f2c46d; border-color: #f2c46d59; background-color: #f2c46d14; }
+		.cost.high { color: #ff9cc8; border-color: #ff7eb6; background-color: #ff7eb61f; }
 		.actions { margin-bottom: 18dp; }
 		.btn.primary { background-color: #4fe0c8; color: #0b0b0f; border-color: #4fe0c8; }
 		.btn.primary:hover { background-color: #6be8d3; }
@@ -133,6 +141,8 @@
 						<div class="grow"/>
 					</div>
 					<div class="desc">{{mode_desc}}</div>
+					<div class="mcost"><span class="cost" data-class-none="mode_costc == 'none'" data-class-low="mode_costc == 'low'"
+					     data-class-mild="mode_costc == 'mild'" data-class-high="mode_costc == 'high'">{{mode_cost}}</span></div>
 				</div>
 			</div>
 
@@ -196,6 +206,8 @@
 					<div class="txt">
 						<div class="lab">{{r.label}}</div>
 						<div class="hint">{{r.hint}}</div>
+						<div class="cost" data-if="r.cost != ''" data-class-none="r.costc == 'none'" data-class-low="r.costc == 'low'"
+						     data-class-mild="r.costc == 'mild'" data-class-high="r.costc == 'high'">{{r.cost}}</div>
 					</div>
 					<div class="ctl row" data-if="r.slider">
 						<div class="slider">

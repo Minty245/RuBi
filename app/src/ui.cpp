@@ -38,8 +38,8 @@ const RowDef kRows[] = {
      "more; negative the other way. 0 is a good start.", false, -10, 20, 1, Fmt::Signed},
     {"adaptive", "Adaptive quality",
      "Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail "
-     "fewer, where artefacts are harder to see. About 0.1 ms. Live, with a full colour mode on (not with Off). Use "
-     "this or NVENC's AQ below, not both.", true, 0, 1, 1, Fmt::Int},
+     "fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off). Use this or NVENC's "
+     "AQ below, not both.", true, 0, 1, 1, Fmt::Int},
     {"adaptive_strength", "Adaptive strength", "How far adaptive quality moves bits around. 1.0 is the default; try 0.5 to 1.5.",
      false, 0.2f, 3, 0.1f, Fmt::F2},
     {"faster_recovery", "Faster stall recovery",
@@ -57,14 +57,36 @@ const RowDef kRows[] = {
     {"tuning", "Encoder tuning",
      "Steam Link already uses ultra-low-latency. Other tunings are slower. Next stream start.", false, 0, 3, 1, Fmt::Tuning},
     {"two_pass", "Two-pass encoding",
-     "A quick quarter-size first look at each frame before encoding it: better bit allocation, but about 0.7 ms more "
-     "encode time in a detailed scene with colour Off, likely more with the taller full colour picture. Next stream "
-     "start.", true, 0, 1, 1, Fmt::Int},
+     "A quick quarter-size first look at each frame before encoding it: better bit allocation, but more encode "
+     "time (measured with colour Off; likely more with the taller full colour picture). Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq", "NVENC adaptive quantisation",
-     "NVENC's own adaptive quality. Slow: in a detailed Half-Life: Alyx scene it added about 5.5 ms of encode "
-     "time, against nothing measurable for Adaptive quality above. Use one or the other. Next stream start.", true, 0, 1, 1, Fmt::Int},
+     "NVENC's own adaptive quality: much slower than Adaptive quality above (measured in a detailed Half-Life: Alyx "
+     "scene). Use one or the other. Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq_strength", "NVENC AQ strength", "1 to 15; Auto lets NVENC choose.", false, 0, 15, 1, Fmt::Auto0},
 };
+
+// Latency cost shown next to each setting (README "What each setting costs"): level none / low / mild / high / unknown
+struct CostDef { const char *key, *level, *text; };
+const CostDef kCosts[] = {
+    {"luma_adjust", "none", "Latency: none on its own"},
+    {"colour_qp", "none", "Latency: none"},
+    {"adaptive", "low", "Latency: low, about +0.1 ms"},
+    {"adaptive_strength", "none", "Latency: none on its own"},
+    {"faster_recovery", "none", "Latency: none"},
+    {"no_slow_reset", "none", "Latency: none"},
+    {"two_pass", "mild", "Latency: mild, +0.7 ms encode or more"},
+    {"aq", "high", "Latency: high, about +5.5 ms"},
+    {"aq_strength", "", ""},
+    {"gpu_priority", "unknown", "Latency: not measured yet"},
+    {"preset", "unknown", "Latency: not measured yet"},
+    {"tuning", "unknown", "Latency: not measured yet"},
+};
+const CostDef *cost_def(const std::string &key)
+{
+    for (const CostDef &c : kCosts)
+        if (key == c.key) return &c;
+    return nullptr;
+}
 
 const RowDef *row_def(const std::string &key)
 {
@@ -100,20 +122,21 @@ const std::vector<CardDef> kCards = {
      {"gpu_priority", "preset", "tuning"}},
 };
 
-struct ModeDef { int value; const char *id, *label, *desc; bool rec; };
+struct ModeDef { int value; const char *id, *label, *desc; bool rec; const char *cost_level, *cost; };
 const ModeDef kModes[] = {
     {-1, "off", "Off",
      "Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched, so "
-     "adaptive quality and GPU priority do nothing either. The pacing switches and encoder options still apply.", false},
+     "adaptive quality and GPU priority do nothing either. The pacing switches and encoder options still apply.", false,
+     "none", "Latency: none (stock Steam Link)"},
     {1, "422", "4:2:2",
-     "Twice the colour detail of a normal stream, everywhere.", false},
+     "Twice the colour detail of a normal stream, everywhere.", false, "mild", "Latency: mild, about +2.7 ms over Off"},
     {4, "444f", "4:4:4 Foveated",
      "Recommended, and the default. Full colour detail in the sharp area where you look, Steam Link's normal colour "
      "around it. The same colour where it counts as 4:4:4, for less bitrate and headset work. Streams up to 1344 wide; "
-     "wider ones use 4:2:2.", true},
+     "wider ones use 4:2:2.", true, "mild", "Latency: mild, about +2 ms over Off \xC2\xB7 headset battery about +1.4 W"},
     {3, "444", "4:4:4",
      "Full colour detail everywhere, for the most bitrate and headset work. Streams up to 1024 wide; wider ones use "
-     "4:2:2.", false},
+     "4:2:2.", false, "mild", "Latency: mild, about +2 ms over Off"},
 };
 
 // the driver's log names ("4:4:4 in the gaze insets") in the app's terms
@@ -144,7 +167,7 @@ std::string format_value(Fmt f, double v)
 }
 
 struct Row {
-    Rml::String key, label, hint, display, btn;
+    Rml::String key, label, hint, display, btn, cost, costc;
     bool slider = true, on = false;
     float min = 0, max = 1, step = 0.1f, value = 0, pct = 0, pos = 0;
 };
@@ -181,7 +204,7 @@ struct App::Impl {
 
     // bound variables
     Rml::String section = "picture", title, footer_title, footer_sub, error, warning, notice, latency_line;
-    Rml::String mode_desc, headset_line, headset_sub, about;
+    Rml::String mode_desc, mode_cost, mode_costc, headset_line, headset_sub, about;
     bool streaming = false, can_install = false;
     std::vector<Item> nav, modes;
     std::vector<Card> cards;
@@ -200,6 +223,7 @@ struct App::Impl {
         r.label = d->label;
         r.hint = d->hint;
         r.slider = !d->toggle;
+        if (const CostDef *c = cost_def(d->key)) { r.cost = c->text; r.costc = c->level; }
         double v = settings.get(d->key);
         if (d->toggle) {
             r.on = v > 0.5;
@@ -231,7 +255,7 @@ struct App::Impl {
         for (const ModeDef &m : kModes) {
             bool on = std::fabs(mode - m.value) < 0.5;
             modes.push_back({m.id, m.label, on, m.rec});
-            if (on) mode_desc = m.desc;
+            if (on) { mode_desc = m.desc; mode_cost = m.cost; mode_costc = m.cost_level; }
         }
         cards.clear();
         for (const CardDef &c : kCards) {
@@ -364,6 +388,8 @@ struct App::Impl {
             h.RegisterMember("hint", &Row::hint);
             h.RegisterMember("display", &Row::display);
             h.RegisterMember("btn", &Row::btn);
+            h.RegisterMember("cost", &Row::cost);
+            h.RegisterMember("costc", &Row::costc);
             h.RegisterMember("slider", &Row::slider);
             h.RegisterMember("on", &Row::on);
             h.RegisterMember("pct", &Row::pct);
@@ -397,6 +423,8 @@ struct App::Impl {
         c.Bind("nav", &nav);
         c.Bind("modes", &modes);
         c.Bind("mode_desc", &mode_desc);
+        c.Bind("mode_cost", &mode_cost);
+        c.Bind("mode_costc", &mode_costc);
         c.Bind("cards", &cards);
         c.Bind("stats", &stats);
         c.Bind("streaming", &streaming);

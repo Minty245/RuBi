@@ -13,6 +13,25 @@ rebuilds the full-colour picture before SteamVR's compositor shows it; it is inc
 from the app. Steam Link keeps doing everything else as usual: its foveation, eye tracking,
 networking, pacing and bitrate setting. It is still HEVC, encoded by Steam Link's own NVENC session.
 
+**What each setting costs** (latency added on top of stock Steam Link, measured in Steam Link's debug graph on one
+PC; the app shows the same rating next to each setting)
+
+| Setting | Latency cost | Rating |
+|---|---|---|
+| Colour **Off** | none: stock Steam Link | None |
+| Colour **4:4:4 Foveated** (default) | about +2 ms | Mild |
+| Colour **4:4:4** | about +2 ms | Mild |
+| Colour **4:2:2** | about +2.7 ms | Mild |
+| Adaptive quality | about +0.1 ms | Low |
+| Colour quality offset, luma adjustment | none on their own (part of the colour modes above) | None |
+| Faster stall recovery, no reset on a slow frame | none: they change how Steam Link recovers from hitches | None |
+| Two-pass encoding | +0.7 ms of encoding with colour Off, more with full colour | Mild |
+| NVENC AQ | about +5.5 ms in a detailed scene | **High** |
+| GPU priority, encoder preset, encoder tuning | not measured yet | ? |
+
+Ratings: Low = under 1 ms, Mild = 1 to 3 ms, High = more than 3 ms. Full colour also costs about 1.4 W of headset
+battery (Off costs nothing). Details and how to check your own setup are below.
+
 **What you get**
 
 - 4:4:4 or 4:2:2 colour from Steam Link's HEVC stream, switchable live.
