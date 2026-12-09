@@ -60,8 +60,8 @@ const RowDef kRows[] = {
      "A quick quarter-size first look at each frame before encoding it: better bit allocation, but more encode "
      "time (more with the taller full colour picture). Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq", "NVENC adaptive quantisation",
-     "NVENC's own adaptive quality. Adds encode time; use this or Adaptive quality above, not both. Next "
-     "stream start.", true, 0, 1, 1, Fmt::Int},
+     "NVENC's own adaptive quality. Slow: in a detailed Half-Life: Alyx scene it added about 5.5 ms of encode "
+     "time, against nothing measurable for Adaptive quality above. Use one or the other. Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq_strength", "NVENC AQ strength", "1 to 15; Auto lets NVENC choose.", false, 0, 15, 1, Fmt::Auto0},
 };
 

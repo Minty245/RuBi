@@ -126,7 +126,9 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 - `two_pass`: `1` turns on NVENC's two-pass rate control (quarter-resolution first pass).
 - `aq`: `1` turns on NVENC's spatial adaptive quantisation; `aq_strength` is `1`–`15` (`0` = NVENC's default).
 - Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start
-  (reconnect the Frame or restart SteamVR after changing them).
+  (reconnect the Frame or restart SteamVR after changing them). Measured in a detailed Half-Life: Alyx scene, NVENC's
+  `aq` raised encode time from about 1.5 to 7 ms (latency +5.5 ms or more); RuBi's `adaptive` cost nothing
+  measurable there, so it's the one to use.
 
 ### Optional: encoder latency experiments (1.0.0, all off by default; app: Advanced > Encoder)
 
