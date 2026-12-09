@@ -1,8 +1,12 @@
 # Changelog
 
-- **1.0.0** (unreleased): easier to set up, and the first version meant for everyone. The **Steam Link Full Colour app**
+Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
+
+- **1.0.0** (unreleased): **renamed RuBi**, easier to set up, and the first version meant for everyone. Installing it
+  removes Steam Link Full Colour and moves its settings, headset record and SSH key to `%LOCALAPPDATA%\RuBi`; the
+  old `%TEMP%\slfc_off` switch still works. The **RuBi app**
   (Start menu; based on Steam Link Pyrowave's app, desktop only): colour mode, the tuning and experimental options,
-  live status from the driver's log (mode, stream size, SLFC's share of each encode, warnings such as Pyrowave also
+  live status from the driver's log (mode, stream size, RuBi's share of each encode, warnings such as Pyrowave also
   being loaded) and the latency from Steam Link's own timing captures. The **headset part ships in the package**:
   Steam Link Pyrowave's Frame package (the version in `HEADSET_VERSION`, unchanged), installed on the Frame from the
   app (or `Install-Frame.cmd`) over SSH with full colour on, and attached to each release for installing on the

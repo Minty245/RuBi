@@ -1,4 +1,4 @@
-// Steam Link Full Colour app - settings.txt, the driver's log, Steam Link's latency captures. See settings_model.h.
+// RuBi app - settings.txt, the driver's log, Steam Link's latency captures. See settings_model.h.
 // SPDX-License-Identifier: MIT
 #include "settings_model.h"
 
@@ -20,17 +20,17 @@
 
 namespace fs = std::filesystem;
 
-namespace slfc {
+namespace rubi {
 
 namespace {
 
-// The driver's settings (pc/driver/slfc.cpp) with its defaults, in the order the file is written.
+// The driver's settings (pc/driver/rubi.cpp) with its defaults, in the order the file is written.
 struct Def { const char *key; double value; const char *comment; };
 const Def kDefaults[] = {
     {"mode", 4, "off | 422 | 444f (4:4:4 Foveated, the default) | 444"},
     {"luma_adjust", 1, "4:2:2 only: corrects brightness for the headset's colour reconstruction"},
     {"colour_qp", 0, "quality offset for the packed colour (-10..20; positive = fewer bits for colour)"},
-    {"adaptive", 0, "SLFC's own adaptive quantisation (live)"},
+    {"adaptive", 0, "RuBi's own adaptive quantisation (live)"},
     {"adaptive_strength", 1, "0.2..3"},
     {"two_pass", 0, "NVENC two-pass (next stream start; adds encode time)"},
     {"aq", 0, "NVENC spatial AQ (next stream start; adds encode time)"},
@@ -77,7 +77,7 @@ std::string trim(std::string s)
     return s.substr(a);
 }
 
-// the driver's own parsing of text values (slfc.cpp, load_settings)
+// the driver's own parsing of text values (rubi.cpp, load_settings)
 double parse_value(const std::string &k, const std::string &v)
 {
     if (k == "mode") {
@@ -123,11 +123,11 @@ fs::path data_dir()
 #ifdef _WIN32
     wchar_t base[MAX_PATH];
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, nullptr, 0, base)))
-        d = fs::path(base) / L"SteamLinkFullColour";
+        d = fs::path(base) / L"RuBi";
     else
-        d = fs::temp_directory_path() / L"SteamLinkFullColour";
+        d = fs::temp_directory_path() / L"RuBi";
 #else
-    const char *env = getenv("SLFC_DATA_DIR");
+    const char *env = getenv("RUBI_DATA_DIR");
     d = env ? fs::path(env) : fs::current_path() / "data";
 #endif
     std::error_code ec;
@@ -238,8 +238,8 @@ bool Settings::flush(double now_s, double delay_s)
 
 bool Settings::write()
 {
-    std::string out = "# Steam Link Full Colour settings, read by the driver about once a second.\n"
-                      "# Written by the Steam Link Full Colour app; editing by hand works too.\n";
+    std::string out = "# RuBi settings, read by the driver about once a second.\n"
+                      "# Written by the RuBi app; editing by hand works too.\n";
     for (const Def &d : kDefaults) {
         out += std::string("\n# ") + d.comment + "\n";
         out += std::string(d.key) + "=" + value_text(d.key, get(d.key)) + "\n";
@@ -271,12 +271,12 @@ bool Settings::write()
 Status read_status(const fs::path &dir)
 {
     Status s;
-    fs::path p = dir / "logs" / "slfc.log";
+    fs::path p = dir / "logs" / "rubi.log";
     std::string txt;
     if (!read_text(p, &txt, 256 * 1024)) return s;
     s.log_found = true;
     // Only the newest SteamVR session: from the last "driver ... loaded" line on.
-    size_t start = txt.rfind("Steam Link Full Colour driver ");
+    size_t start = txt.rfind("RuBi driver ");
     if (start != std::string::npos) start = txt.rfind('\n', start), start = start == std::string::npos ? 0 : start + 1;
     else start = 0;
     std::istringstream in(txt.substr(start));
@@ -288,9 +288,9 @@ Status read_status(const fs::path &dir)
         const char *l = line.c_str();
         const char *m;
         unsigned a, b, c, d;
-        if ((m = strstr(l, "Steam Link Full Colour driver "))) {
+        if ((m = strstr(l, "RuBi driver "))) {
             char v[32] = {0};
-            if (sscanf(m, "Steam Link Full Colour driver %31s", v) == 1) s.driver_version = v;
+            if (sscanf(m, "RuBi driver %31s", v) == 1) s.driver_version = v;
             s = Status{true, false, s.driver_version};
             pacing.clear();
             open = false;
@@ -301,15 +301,15 @@ Status read_status(const fs::path &dir)
             double avg = -1, mx = -1;
             if (q && sscanf(q, "avg %lf ms max %lf", &avg, &mx) >= 1) { s.our_ms = avg; s.our_max_ms = mx; }
             open = true;
-        } else if ((m = strstr(l, "[SLFC] reconfigure ")) && sscanf(m, "[SLFC] reconfigure %ux%u -> %ux%u", &a, &b, &c, &d) == 4) {
+        } else if ((m = strstr(l, "[RuBi] reconfigure ")) && sscanf(m, "[RuBi] reconfigure %ux%u -> %ux%u", &a, &b, &c, &d) == 4) {
             s.width = (int)a; s.height = (int)b; s.packed_height = (int)d;
             s.notice.clear();
             open = true;
             const char *e = strstr(m, ", ");
             if (e) s.mode = e + 2;
-        } else if (strstr(l, "[SLFC] Steam Link's encoder: ")) {
+        } else if (strstr(l, "[RuBi] Steam Link's encoder: ")) {
             open = true;
-        } else if (strstr(l, "[SLFC] encoder destroyed")) {
+        } else if (strstr(l, "[RuBi] encoder destroyed")) {
             open = false;
         } else if (strstr(l, "Steam Link Pyrowave is loaded in SteamVR")) {
             s.pyrowave_conflict = true;
@@ -321,7 +321,7 @@ Status read_status(const fs::path &dir)
         }
         if (strstr(l, "failed") || strstr(l, "refused") || strstr(l, ": stock") || strstr(l, " - off") ||
             strstr(l, "staying out") || strstr(l, "not hooking")) {
-            const char *t = strchr(l, '[');   // the line is "hh:mm:ss.mmm [SLFC] ..."
+            const char *t = strchr(l, '[');   // the line is "hh:mm:ss.mmm [RuBi] ..."
             s.notice = t ? t : l;
         }
     }
@@ -372,7 +372,7 @@ std::string bundled_headset_version(const fs::path &install_dir)
 
 fs::path steam_logs_dir()
 {
-    if (const char *env = getenv("SLFC_STEAM_LOGS")) return fs::path(env);
+    if (const char *env = getenv("RUBI_STEAM_LOGS")) return fs::path(env);
 #ifdef _WIN32
     wchar_t buf[MAX_PATH];
     DWORD size = sizeof(buf);
@@ -475,4 +475,4 @@ const LatencyCapture &read_latest_capture(const fs::path &logs_dir, LatencyCaptu
     return cache;
 }
 
-} // namespace slfc
+} // namespace rubi

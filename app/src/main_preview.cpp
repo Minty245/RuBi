@@ -1,6 +1,6 @@
-// Steam Link Full Colour app - Linux preview harness (GLFW + GL3), used to screenshot and test the UI under Xvfb.
-//   slfc_preview [--show id] [--size WxH] [--scale s] [--click x,y]... [--drag x0,y0,x1,y1] --out f.ppm
-//   $SLFC_DATA_DIR: settings and logs; $SLFC_INSTALL_DIR: the install folder (frame\ package)
+// RuBi app - Linux preview harness (GLFW + GL3), used to screenshot and test the UI under Xvfb.
+//   rubi_preview [--show id] [--size WxH] [--scale s] [--click x,y]... [--drag x0,y0,x1,y1] --out f.ppm
+//   $RUBI_DATA_DIR: settings and logs; $RUBI_INSTALL_DIR: the install folder (frame\ package)
 // SPDX-License-Identifier: MIT
 #include <RmlUi/Core.h>
 #include <RmlUi/Debugger.h>
@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     Rml::SetSystemInterface(&sys);
     Rml::SetRenderInterface(&ren);
     Rml::Initialise();
-    if (!slfc::App::load_fonts(assets)) fprintf(stderr, "font load failed\n");
+    if (!rubi::App::load_fonts(assets)) fprintf(stderr, "font load failed\n");
     Rml::Context *ctx = Rml::CreateContext("main", Rml::Vector2i(pw, ph));
     ctx->SetDensityIndependentPixelRatio(scale);
     ren.SetViewport(pw, ph);
@@ -75,12 +75,12 @@ int main(int argc, char **argv)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     ren.SetOutputFramebuffer(fbo);
 
-    slfc::PlatformHooks hooks;
+    rubi::PlatformHooks hooks;
     hooks.open_path = [](const std::string &p) { fprintf(stderr, "[open] %s\n", p.c_str()); };
     hooks.run_headset = [](const std::string &w) { fprintf(stderr, "[headset] %s\n", w.c_str()); };
-    hooks.install_dir = getenv("SLFC_INSTALL_DIR") ? getenv("SLFC_INSTALL_DIR") : ".";
+    hooks.install_dir = getenv("RUBI_INSTALL_DIR") ? getenv("RUBI_INSTALL_DIR") : ".";
     hooks.version = "1.0.0";
-    slfc::App app(ctx, assets, hooks);
+    rubi::App app(ctx, assets, hooks);
     if (!app.ok()) { fprintf(stderr, "document failed to load\n"); return 1; }
     if (!show.empty()) app.show(show);
 

@@ -1,4 +1,4 @@
-// Steam Link Full Colour app - the UI. See ui.h.
+// RuBi app - the UI. See ui.h.
 // Based on the Steam Link Pyrowave app (same author, MIT).
 // SPDX-License-Identifier: MIT
 #include "ui.h"
@@ -14,7 +14,7 @@
 
 #include "settings_model.h"
 
-namespace slfc {
+namespace rubi {
 
 namespace {
 
@@ -268,7 +268,7 @@ struct App::Impl {
         if (!status.log_found)
             warning = "The driver hasn't run yet. Start SteamVR with Steam Link: the driver loads with it.";
         else if (status.pyrowave_conflict)
-            warning = "Steam Link Pyrowave is also installed and loaded, so Full Colour is staying out of the way. "
+            warning = "Steam Link Pyrowave is also installed and loaded, so RuBi is staying out of the way. "
                       "Use one or the other: disable one of them in SteamVR's Startup / Shutdown > Manage Add-ons.";
         notice = status.notice;
         footer_title = streaming ? "Streaming" : status.log_found ? "Not streaming" : "Driver not started yet";
@@ -286,7 +286,7 @@ struct App::Impl {
         else
             headset_line = "Not installed from this PC yet.";
         if (!can_install)
-            headset_sub = "The headset package is missing from this install. Reinstall Steam Link Full Colour.";
+            headset_sub = "The headset package is missing from this install. Reinstall RuBi.";
         else if (!headset.version.empty() && !headset.removed && headset.version != bundled)
             headset_sub = "This PC has version " + bundled + ": install it to update the headset.";
         else
@@ -343,7 +343,7 @@ struct App::Impl {
     void on_action(const std::string &a)
     {
         std::filesystem::path inst = std::filesystem::u8path(hooks.install_dir);
-        if (a == "log" && hooks.open_path) hooks.open_path((dir / "logs" / "slfc.log").u8string());
+        if (a == "log" && hooks.open_path) hooks.open_path((dir / "logs" / "rubi.log").u8string());
         else if (a == "logs" && hooks.open_path) hooks.open_path((dir / "logs").u8string());
         else if (a == "file" && hooks.open_path) { settings.flush(now_seconds(), 0); hooks.open_path(settings.path().u8string()); }
         else if (a == "folder" && hooks.open_path) hooks.open_path(dir.u8string());
@@ -515,4 +515,4 @@ void App::show(const std::string &id)
     d->rebuild();
 }
 
-} // namespace slfc
+} // namespace rubi

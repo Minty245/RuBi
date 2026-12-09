@@ -1,4 +1,4 @@
-// Steam Link Full Colour - SteamVR driver (driver_slfc.dll): full-colour HEVC for the Steam Frame.
+// RuBi - SteamVR driver (driver_rubi.dll): full-colour HEVC for the Steam Frame.
 // SPDX-License-Identifier: MIT
 //
 // The Frame's hardware decoder only decodes 4:2:0 HEVC, so the extra colour samples travel inside a taller 4:2:0
@@ -9,9 +9,9 @@
 //
 // Hooking is the Steam Link Pyrowave backend's (pc/encoder/slp_nvenc_hook.cpp, same author/licence): patch
 // driver_vrlink.dll's imports of NvEncodeAPICreateInstance / GetProcAddress / D3D11CreateDevice, then swap entries of
-// the NVENC function list and ID3D11Device::CreateTexture2D (to find the atlas). Kill switch: %TEMP%\slfc_off
+// the NVENC function list and ID3D11Device::CreateTexture2D (to find the atlas). Kill switch: %TEMP%\rubi_off
 // (checked at SteamVR start). Does nothing while the Pyrowave backend is loaded.
-// Settings: %LOCALAPPDATA%\SteamLinkFullColour\settings.txt. Log: %LOCALAPPDATA%\SteamLinkFullColour\logs\slfc.log
+// Settings: %LOCALAPPDATA%\RuBi\settings.txt. Log: %LOCALAPPDATA%\RuBi\logs\rubi.log
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -42,8 +42,8 @@
 #include "openvr_driver.h"
 #include "vrlink_patch.h"
 
-#ifndef SLFC_VERSION
-#define SLFC_VERSION "dev"
+#ifndef RUBI_VERSION
+#define RUBI_VERSION "dev"
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -52,7 +52,7 @@
 static std::mutex g_log_mutex;
 static HANDLE g_log_file = INVALID_HANDLE_VALUE;
 
-static void slfc_log(const char *fmt, ...)
+static void rubi_log(const char *fmt, ...)
 {
 	char buf[1200];
 	SYSTEMTIME st;
@@ -72,11 +72,11 @@ static void slfc_log(const char *fmt, ...)
 		wchar_t dir[MAX_PATH];
 		DWORD l = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
 		if (!l || l > MAX_PATH - 60) return;
-		wcscat(dir, L"\\SteamLinkFullColour");
+		wcscat(dir, L"\\RuBi");
 		CreateDirectoryW(dir, nullptr);
 		wcscat(dir, L"\\logs");
 		CreateDirectoryW(dir, nullptr);
-		wcscat(dir, L"\\slfc.log");
+		wcscat(dir, L"\\rubi.log");
 		g_log_file = CreateFileW(dir, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
 		                         FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (g_log_file == INVALID_HANDLE_VALUE) return;
@@ -103,14 +103,14 @@ static double now_ms()
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Settings: %LOCALAPPDATA%\SteamLinkFullColour\settings.txt, re-read about once a second
+// Settings: %LOCALAPPDATA%\RuBi\settings.txt, re-read about once a second
 //   mode=422 | 444 | 444f | off   colour layout (default 422); 444f = 4:4:4 in the gaze insets only (0.4.0)
 //   luma_adjust=1             4:2:2: Steam Link's luma adjustment for our horizontal chroma reconstruction
 //   colour_qp=0               QP offset for the packed colour planes (positive = fewer bits for colour)
 //   faster_recovery=0         0.4.0: Steam Link's pacing recovers 4x faster after a stall (vrlink_patch.h), live
 //   no_slow_reset=0           0.4.0: no NVENC reset + keyframe when a submit takes over 10 ms (vrlink_patch.h), live
 //   two_pass=0                0.4.0: NVENC two-pass rate control (quarter-resolution first pass), from the next stream
-//   adaptive=0                0.4.0: SLFC's own adaptive quantisation (detail-based QP offsets in the QP map), live
+//   adaptive=0                0.4.0: RuBi's own adaptive quantisation (detail-based QP offsets in the QP map), live
 //   adaptive_strength=1.0     0.4.0: its strength (0.2-3; x264-like scale: 1.0 = about 1 QP per 2x detail)
 //   preset=0                  0.5.0: NVENC preset 1-7 instead of Steam Link's (P2); 0 = Steam Link's. Next stream
 //   tuning=0                  0.5.0: ull / ll / hq instead of Steam Link's tuning; 0 = Steam Link's. Next stream
@@ -144,7 +144,7 @@ static void settings_poll()
 	wchar_t path[MAX_PATH];
 	DWORD l = GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH);
 	if (!l || l > MAX_PATH - 64) return;
-	wcscat(path, L"\\SteamLinkFullColour\\settings.txt");
+	wcscat(path, L"\\RuBi\\settings.txt");
 	WIN32_FILE_ATTRIBUTE_DATA fa;
 	bool has = GetFileAttributesExW(path, GetFileExInfoStandard, &fa) != 0;
 	if (has == had && (!has || CompareFileTime(&fa.ftLastWriteTime, &last_wt) == 0)) return;
@@ -181,19 +181,19 @@ static void settings_poll()
 		if (f) fclose(f);
 	}
 	g_set = s;
-	slfc_log("[SLFC] settings%s: mode %s, luma adjustment %s, colour QP offset %+d", has ? "" : " (no settings.txt: defaults)",
+	rubi_log("[RuBi] settings%s: mode %s, luma adjustment %s, colour QP offset %+d", has ? "" : " (no settings.txt: defaults)",
 	         s.mode < 0 ? "off (stock 4:2:0)" : mode_name(s.mode), s.luma_adjust ? "on" : "off",
 	         s.colour_qp);
-	if (s.adaptive) slfc_log("[SLFC]   SLFC adaptive quantisation on, strength %.2f", s.adaptive_strength);
+	if (s.adaptive) rubi_log("[RuBi]   RuBi adaptive quantisation on, strength %.2f", s.adaptive_strength);
 	if (s.preset || s.tuning || s.gpu_priority) {
 		char pr[16], gp[16];
 		snprintf(pr, sizeof(pr), s.preset ? "P%d" : "Steam Link's", s.preset);
 		snprintf(gp, sizeof(gp), s.gpu_priority ? "%+d" : "unchanged", s.gpu_priority);
-		slfc_log("[SLFC]   NVENC preset %s, tuning %s (both from the next stream), GPU priority %s", pr,
+		rubi_log("[RuBi]   NVENC preset %s, tuning %s (both from the next stream), GPU priority %s", pr,
 		         s.tuning == 3 ? "ultra-low latency" : s.tuning == 2 ? "low latency" : s.tuning == 1 ? "high quality" : "Steam Link's", gp);
 	}
 	if (s.faster_recovery || s.no_slow_reset || s.two_pass || s.aq)
-		slfc_log("[SLFC]   faster recovery %s, no slow reset %s, two-pass %s, spatial AQ %s (strength %d; two-pass and AQ from the next stream)",
+		rubi_log("[RuBi]   faster recovery %s, no slow reset %s, two-pass %s, spatial AQ %s (strength %d; two-pass and AQ from the next stream)",
 		         s.faster_recovery ? "on" : "off", s.no_slow_reset ? "on" : "off", s.two_pass ? "on" : "off",
 		         s.aq ? "on" : "off", s.aq_strength);
 }
@@ -267,7 +267,7 @@ static HRESULT STDMETHODCALLTYPE hook_CreateTexture2D(ID3D11Device *d, const D3D
 		(*out)->AddRef();
 		if (ID3D11Texture2D *old = g_atlas.exchange(*out)) old->Release();
 		g_atlas_gen.fetch_add(1);
-		slfc_log("[SLFC] vrlink's RGB atlas: %ux%u", desc->Width, desc->Height);
+		rubi_log("[RuBi] vrlink's RGB atlas: %ux%u", desc->Width, desc->Height);
 	}
 	return hr;
 }
@@ -284,7 +284,7 @@ static void watch_device(ID3D11Device *dev, const char *how)
 	VirtualProtect(&vt[5], sizeof(void *), PAGE_READWRITE, &old);
 	vt[5] = reinterpret_cast<void *>(hook_CreateTexture2D);
 	VirtualProtect(&vt[5], sizeof(void *), old, &old);
-	slfc_log("[SLFC] watching vrlink's D3D11 device for its RGB atlas (%s)", how);
+	rubi_log("[RuBi] watching vrlink's D3D11 device for its RGB atlas (%s)", how);
 	precompile_shaders();   // 0.2.4
 }
 
@@ -543,7 +543,7 @@ static void precompile_shaders()
 			std::lock_guard<std::mutex> lk(g_sh_mx);
 			if (!g_sh_cache.count(e[0])) g_sh_cache[e[0]] = b; else rel(b);
 		}
-		slfc_log("[SLFC] shaders compiled ahead of the stream (%.0f ms)", now_ms() - t0);
+		rubi_log("[RuBi] shaders compiled ahead of the stream (%.0f ms)", now_ms() - t0);
 	}).detach();
 }
 
@@ -564,10 +564,10 @@ static bool compile_now(const char *entry, const char *target, ID3DBlob **out)
 	auto fn = reinterpret_cast<pD3DCompile>(reinterpret_cast<void *>(GetProcAddress(dc, "D3DCompile")));
 	if (!fn) return false;
 	ID3DBlob *err = nullptr;
-	HRESULT hr = fn(kHlsl, sizeof(kHlsl) - 1, "slfc", nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+	HRESULT hr = fn(kHlsl, sizeof(kHlsl) - 1, "rubi", nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
 	                out, &err);
 	if (FAILED(hr)) {
-		slfc_log("[SLFC] shader %s failed: %s", entry, err ? (const char *)err->GetBufferPointer() : "?");
+		rubi_log("[RuBi] shader %s failed: %s", entry, err ? (const char *)err->GetBufferPointer() : "?");
 		rel(err);
 		return false;
 	}
@@ -606,10 +606,10 @@ static void gpu_priority_apply(ID3D11Device *dev)
 	d->Release();
 	if (SUCCEEDED(hr)) {
 		applied = want;
-		slfc_log("[SLFC] GPU priority of Steam Link's device: %d -> %d%s", before, after, want ? "" : " (its own)");
+		rubi_log("[RuBi] GPU priority of Steam Link's device: %d -> %d%s", before, after, want ? "" : " (its own)");
 	} else {
 		refused = true;
-		slfc_log("[SLFC] GPU priority %+d refused by Windows (0x%08lx); left at %d", target, (unsigned long)hr, after);
+		rubi_log("[RuBi] GPU priority %+d refused by Windows (0x%08lx); left at %d", target, (unsigned long)hr, after);
 	}
 }
 
@@ -627,7 +627,7 @@ static bool init_device(ID3D11Device *dev)
 	if (FAILED(ctx->QueryInterface(__uuidof(ID3D11Multithread), (void **)&g.mt))) g.mt = nullptr;
 	ctx->Release();
 	if (FAILED(hr)) return false;
-	slfc_log("[SLFC] vrlink's immediate context: multithread protection %s", !g.mt ? "unknown (no ID3D11Multithread)"
+	rubi_log("[RuBi] vrlink's immediate context: multithread protection %s", !g.mt ? "unknown (no ID3D11Multithread)"
 	         : g.mt->GetMultithreadProtected() ? "on (its lock is held around our work)" : "off (its lock is still held around our work)");
 	// Our own pipeline state: SwapDeviceContextState in and out, so vrlink's bindings are left exactly as they were.
 	D3D_FEATURE_LEVEL fl = dev->GetFeatureLevel(), got;
@@ -644,7 +644,7 @@ static bool init_device(ID3D11Device *dev)
 		return false;
 	D3D11_BUFFER_DESC cd = {32, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
 	if (FAILED(dev->CreateBuffer(&cd, nullptr, &g.cb))) return false;
-	slfc_log("[SLFC] D3D11 ready on vrlink's device (feature level 0x%x, context state flags 0x%x)", fl, flags);
+	rubi_log("[RuBi] D3D11 ready on vrlink's device (feature level 0x%x, context state flags 0x%x)", fl, flags);
 	return true;
 }
 
@@ -656,29 +656,29 @@ static bool init_size(void *encoder, uint32_t w, uint32_t h, uint32_t ph)
 	D3D11_TEXTURE2D_DESC d = {};
 	d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = DXGI_FORMAT_P010;
 	d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-	if (FAILED(g.dev->CreateTexture2D(&d, nullptr, &g.src))) { slfc_log("[SLFC] source copy texture failed"); return false; }
+	if (FAILED(g.dev->CreateTexture2D(&d, nullptr, &g.src))) { rubi_log("[RuBi] source copy texture failed"); return false; }
 	D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
 	sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
 	sd.Format = DXGI_FORMAT_R16_UNORM;
-	if (FAILED(g.dev->CreateShaderResourceView(g.src, &sd, &g.srv_y))) { slfc_log("[SLFC] luma SRV failed"); return false; }
+	if (FAILED(g.dev->CreateShaderResourceView(g.src, &sd, &g.srv_y))) { rubi_log("[RuBi] luma SRV failed"); return false; }
 	sd.Format = DXGI_FORMAT_R16G16_UNORM;
-	if (FAILED(g.dev->CreateShaderResourceView(g.src, &sd, &g.srv_uv))) { slfc_log("[SLFC] chroma SRV failed"); return false; }
+	if (FAILED(g.dev->CreateShaderResourceView(g.src, &sd, &g.srv_uv))) { rubi_log("[RuBi] chroma SRV failed"); return false; }
 	D3D11_TEXTURE2D_DESC cd = d;
 	cd.Width = w / 2; cd.Format = DXGI_FORMAT_R16G16_UNORM; cd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 	if (FAILED(g.dev->CreateTexture2D(&cd, nullptr, &g.c2)) || FAILED(g.dev->CreateRenderTargetView(g.c2, nullptr, &g.c2_rtv)) ||
 	    FAILED(g.dev->CreateShaderResourceView(g.c2, nullptr, &g.c2_srv))) {
-		slfc_log("[SLFC] 4:2:2 chroma texture failed");
+		rubi_log("[RuBi] 4:2:2 chroma texture failed");
 		return false;
 	}
 	d.Height = ph; d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;   // 0.4.0: read by the AQ pass
 	for (Slot &s : g.slot) {
-		if (FAILED(g.dev->CreateTexture2D(&d, nullptr, &s.tex))) { slfc_log("[SLFC] packed texture failed"); return false; }
+		if (FAILED(g.dev->CreateTexture2D(&d, nullptr, &s.tex))) { rubi_log("[RuBi] packed texture failed"); return false; }
 		D3D11_RENDER_TARGET_VIEW_DESC rd = {};
 		rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
 		rd.Format = DXGI_FORMAT_R16_UNORM;
-		if (FAILED(g.dev->CreateRenderTargetView(s.tex, &rd, &s.rtv_y))) { slfc_log("[SLFC] luma RTV failed"); return false; }
+		if (FAILED(g.dev->CreateRenderTargetView(s.tex, &rd, &s.rtv_y))) { rubi_log("[RuBi] luma RTV failed"); return false; }
 		rd.Format = DXGI_FORMAT_R16G16_UNORM;
-		if (FAILED(g.dev->CreateRenderTargetView(s.tex, &rd, &s.rtv_uv))) { slfc_log("[SLFC] chroma RTV failed"); return false; }
+		if (FAILED(g.dev->CreateRenderTargetView(s.tex, &rd, &s.rtv_uv))) { rubi_log("[RuBi] chroma RTV failed"); return false; }
 		D3D11_SHADER_RESOURCE_VIEW_DESC yd = {};
 		yd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; yd.Texture2D.MipLevels = 1; yd.Format = DXGI_FORMAT_R16_UNORM;
 		if (FAILED(g.dev->CreateShaderResourceView(s.tex, &yd, &s.srv_y))) s.srv_y = nullptr;   // AQ just stays off
@@ -690,11 +690,11 @@ static bool init_size(void *encoder, uint32_t w, uint32_t h, uint32_t ph)
 		rr.bufferFormat = NV_ENC_BUFFER_FORMAT_YUV420_10BIT;
 		rr.bufferUsage = NV_ENC_INPUT_IMAGE;
 		NVENCSTATUS st = g_register(encoder, &rr);
-		if (st != NV_ENC_SUCCESS) { slfc_log("[SLFC] NvEncRegisterResource (our %ux%u) failed: %d", w, ph, st); return false; }
+		if (st != NV_ENC_SUCCESS) { rubi_log("[RuBi] NvEncRegisterResource (our %ux%u) failed: %d", w, ph, st); return false; }
 		s.reg = rr.registeredResource;
 	}
 	g.encoder = encoder; g.w = w; g.h = h; g.ph = ph;
-	slfc_log("[SLFC] packed pictures ready: vrlink's %ux%u -> %ux%u (%zu slots)", w, h, w, ph, sizeof(g.slot) / sizeof(g.slot[0]));
+	rubi_log("[RuBi] packed pictures ready: vrlink's %ux%u -> %ux%u (%zu slots)", w, h, w, ph, sizeof(g.slot) / sizeof(g.slot[0]));
 	return true;
 }
 
@@ -709,7 +709,7 @@ static bool atlas_view(uint32_t w, uint32_t h)
 		D3D11_TEXTURE2D_DESC d;
 		a->GetDesc(&d);
 		g.atlas_w = d.Width; g.atlas_h = d.Height;
-		if (FAILED(g.dev->CreateShaderResourceView(a, nullptr, &g.atlas_srv))) { g.atlas_srv = nullptr; slfc_log("[SLFC] atlas SRV failed"); }
+		if (FAILED(g.dev->CreateShaderResourceView(a, nullptr, &g.atlas_srv))) { g.atlas_srv = nullptr; rubi_log("[RuBi] atlas SRV failed"); }
 	}
 	return g.atlas_srv && g.atlas_w >= w && g.atlas_h >= h;
 }
@@ -742,7 +742,7 @@ static bool aq_resources(uint32_t cell, uint32_t cw, uint32_t ch)
 		rel(b);
 		D3D11_BUFFER_DESC cd = {16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
 		if (!ok || FAILED(g.dev->CreateBuffer(&cd, nullptr, &g.act_cb))) {
-			slfc_log("[SLFC] adaptive quantisation: compute shader unavailable - off");
+			rubi_log("[RuBi] adaptive quantisation: compute shader unavailable - off");
 			g.act_failed = true;
 			return false;
 		}
@@ -760,9 +760,9 @@ static bool aq_resources(uint32_t cell, uint32_t cw, uint32_t ch)
 	D3D11_BUFFER_DESC sd = {};
 	sd.ByteWidth = cw * ch * 4; sd.Usage = D3D11_USAGE_STAGING; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 	for (auto &st : g.act_stage) ok = ok && SUCCEEDED(g.dev->CreateBuffer(&sd, nullptr, &st));
-	if (!ok) { slfc_log("[SLFC] adaptive quantisation: buffers failed - off"); g.act_failed = true; return false; }
+	if (!ok) { rubi_log("[RuBi] adaptive quantisation: buffers failed - off"); g.act_failed = true; return false; }
 	g.act_cell = cell; g.act_cw = cw; g.act_ch = ch;
-	slfc_log("[SLFC] adaptive quantisation ready: %ux%u cells of %u px", cw, ch, cell);
+	rubi_log("[RuBi] adaptive quantisation ready: %ux%u cells of %u px", cw, ch, cell);
 	return true;
 }
 
@@ -873,7 +873,7 @@ static Slot *build(ID3D11Texture2D *vr, int mode)
 	mr.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
 	mr.registeredResource = s->reg;
 	NVENCSTATUS st = g_map(g.encoder, &mr);
-	if (st != NV_ENC_SUCCESS) { slfc_log("[SLFC] NvEncMapInputResource failed: %d", st); return nullptr; }
+	if (st != NV_ENC_SUCCESS) { rubi_log("[RuBi] NvEncMapInputResource failed: %d", st); return nullptr; }
 	s->mapped = mr.mappedResource;
 	s->used_at = g_frames;
 	return s;
@@ -935,7 +935,7 @@ static void log_device_state(const char *when)
 	static int n;
 	if (n++ >= 3 || !g.dev) return;
 	HRESULT hr = g.dev->GetDeviceRemovedReason();
-	slfc_log("[SLFC] %s: vrlink's D3D11 device %s (0x%08lx)", when, hr == S_OK ? "is fine" : "was REMOVED", (unsigned long)hr);
+	rubi_log("[RuBi] %s: vrlink's D3D11 device %s (0x%08lx)", when, hr == S_OK ? "is fine" : "was REMOVED", (unsigned long)hr);
 }
 
 static void log_reconf(const char *tag, const NV_ENC_RECONFIGURE_PARAMS *p)
@@ -954,11 +954,11 @@ static void log_reconf(const char *tag, const NV_ENC_RECONFIGURE_PARAMS *p)
 	if (!memcmp(key, last_key, sizeof(key))) return;
 	memcpy(last_key, key, sizeof(key));
 	if (n++ >= 200) return;
-	slfc_log("[SLFC] %s: %ux%u (dar %ux%u, max %ux%u) %u/%u fps, async %u, ptd %u, reset %u, idr %u%s", tag, ip.encodeWidth,
+	rubi_log("[RuBi] %s: %ux%u (dar %ux%u, max %ux%u) %u/%u fps, async %u, ptd %u, reset %u, idr %u%s", tag, ip.encodeWidth,
 	         ip.encodeHeight, ip.darWidth, ip.darHeight, ip.maxEncodeWidth, ip.maxEncodeHeight, ip.frameRateNum,
 	         ip.frameRateDen, ip.enableEncodeAsync, ip.enablePTD, p->resetEncoder, p->forceIDR, c ? "" : ", no config");
 	if (c)
-		slfc_log("[SLFC]   rc mode %d, avg %u, max %u, vbv %u/%u, gop %u, P interval %d, level %u, idr %u, qp map %d",
+		rubi_log("[RuBi]   rc mode %d, avg %u, max %u, vbv %u/%u, gop %u, P interval %d, level %u, idr %u, qp map %d",
 		         (int)c->rcParams.rateControlMode, c->rcParams.averageBitRate, c->rcParams.maxBitRate,
 		         c->rcParams.vbvBufferSize, c->rcParams.vbvInitialDelay, c->gopLength, c->frameIntervalP,
 		         c->encodeCodecConfig.hevcConfig.level, c->encodeCodecConfig.hevcConfig.idrPeriod, (int)c->rcParams.qpMapMode);
@@ -1010,10 +1010,10 @@ static bool rc_apply(NV_ENC_INITIALIZE_PARAMS &ip, NV_ENC_CONFIG &store)
 static void log_encoder_settings(const NV_ENC_INITIALIZE_PARAMS &ip)
 {
 	const NV_ENC_CONFIG *c = ip.encodeConfig;
-	slfc_log("[SLFC] Steam Link's encoder: preset %s, tuning %s, async %u, ptd %u%s", preset_name(ip.presetGUID),
+	rubi_log("[RuBi] Steam Link's encoder: preset %s, tuning %s, async %u, ptd %u%s", preset_name(ip.presetGUID),
 	         tuning_name((int)ip.tuningInfo), ip.enableEncodeAsync, ip.enablePTD, c ? "" : ", no config (preset defaults)");
 	if (c)
-		slfc_log("[SLFC]   rc mode %d, multi-pass %d, lookahead %u (depth %u), AQ %u/%u (strength %u), P interval %d, gop %u, "
+		rubi_log("[RuBi]   rc mode %d, multi-pass %d, lookahead %u (depth %u), AQ %u/%u (strength %u), P interval %d, gop %u, "
 		         "vbv %u bits, zero reorder delay %u (split-frame encoding: driver's automatic mode)",
 		         (int)c->rcParams.rateControlMode, (int)c->rcParams.multiPass, c->rcParams.enableLookahead,
 		         c->rcParams.lookaheadDepth, c->rcParams.enableAQ, c->rcParams.enableTemporalAQ, c->rcParams.aqStrength,
@@ -1042,7 +1042,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	const bool hevc = !memcmp(&ip.encodeGUID, &NV_ENC_CODEC_HEVC_GUID, sizeof(GUID));
 	if (!hevc) {
 		static int told;
-		if (told++ < 3) slfc_log("[SLFC] %ux%u %s stream: left as it is (full colour is HEVC only)", ip.encodeWidth, vh,
+		if (told++ < 3) rubi_log("[RuBi] %ux%u %s stream: left as it is (full colour is HEVC only)", ip.encodeWidth, vh,
 		                         codec_name(ip.encodeGUID));
 		g_cfg_encoder = nullptr;
 		g_applied_mode = -1;
@@ -1051,7 +1051,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	int mode = (vh && !size_failed(ip.encodeWidth, vh)) ? mode_for(ip.encodeWidth, vh, ip.maxEncodeHeight) : -1;
 	if (mode < 0) {
 		if (g_cfg_encoder == encoder && g_applied_mode >= 0) {
-			slfc_log("[SLFC] %ux%u: stock 4:2:0 picture", ip.encodeWidth, vh);
+			rubi_log("[RuBi] %ux%u: stock 4:2:0 picture", ip.encodeWidth, vh);
 			q.resetEncoder = 1; q.forceIDR = 1;   // back to vrlink's size
 		}
 		g_cfg_encoder = nullptr;
@@ -1070,7 +1070,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	static uint32_t logged_key = 0;
 	if (logged_key != (ip.encodeWidth << 16 ^ vh ^ (uint32_t)mode << 30)) {
 		logged_key = ip.encodeWidth << 16 ^ vh ^ (uint32_t)mode << 30;
-		slfc_log("[SLFC] reconfigure %ux%u -> %ux%u, %s", ip.encodeWidth, vh, ip.encodeWidth, ph, mode_name(mode));
+		rubi_log("[RuBi] reconfigure %ux%u -> %ux%u, %s", ip.encodeWidth, vh, ip.encodeWidth, ph, mode_name(mode));
 	}
 	if (ip.darHeight == vh) ip.darHeight = ph;
 	ip.encodeHeight = ph;
@@ -1093,11 +1093,11 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	if (r != NV_ENC_SUCCESS && !(q.resetEncoder && q.forceIDR)) {
 		// 0.2.3: once more as a fresh sequence (reset + keyframe) before giving up on the packed picture
 		const char *e1 = g_lasterr ? g_lasterr(encoder) : "?";
-		slfc_log("[SLFC] packed reconfigure %ux%u refused (%d: %s); trying again with an encoder reset", ip.encodeWidth, ph, r, e1);
+		rubi_log("[RuBi] packed reconfigure %ux%u refused (%d: %s); trying again with an encoder reset", ip.encodeWidth, ph, r, e1);
 		log_device_state("reconfigure refused");
 		q.resetEncoder = 1; q.forceIDR = 1;
 		r = g_reconf(encoder, &q);
-		if (r == NV_ENC_SUCCESS) slfc_log("[SLFC] packed reconfigure %ux%u: ok after the reset", ip.encodeWidth, ph);
+		if (r == NV_ENC_SUCCESS) rubi_log("[RuBi] packed reconfigure %ux%u: ok after the reset", ip.encodeWidth, ph);
 	}
 	if (r == NV_ENC_SUCCESS) {
 		g_cfg_encoder = encoder; g_cfg_h = vh; g_cfg_ph = ph; g_cfg_mode = mode; g_applied_mode = mode;
@@ -1105,7 +1105,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	}
 	// this size stays stock (vrlink's own reconfigure); other sizes are tried again
 	if (mark_failed(ip.encodeWidth, vh)) {
-		slfc_log("[SLFC] reconfigure to %ux%u failed (%d: %s): stock picture at this size", ip.encodeWidth, ph, r,
+		rubi_log("[RuBi] reconfigure to %ux%u failed (%d: %s): stock picture at this size", ip.encodeWidth, ph, r,
 		         g_lasterr ? g_lasterr(encoder) : "?");
 	}
 	g_cfg_encoder = nullptr;
@@ -1114,7 +1114,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	NV_ENC_RECONFIGURE_PARAMS b = *p;
 	if (was_packed) { b.resetEncoder = 1; b.forceIDR = 1; }
 	NVENCSTATUS rs = reconf_rc(encoder, &b);
-	slfc_log("[SLFC] back to Steam Link's own %ux%u%s: %s (%d%s%s)", ip.encodeWidth, vh, was_packed ? " (reset)" : "",
+	rubi_log("[RuBi] back to Steam Link's own %ux%u%s: %s (%d%s%s)", ip.encodeWidth, vh, was_packed ? " (reset)" : "",
 	         rs == NV_ENC_SUCCESS ? "ok" : "FAILED - the stream will likely stop", rs, rs == NV_ENC_SUCCESS ? "" : ": ",
 	         rs == NV_ENC_SUCCESS ? "" : (g_lasterr ? g_lasterr(encoder) : "?"));
 	return rs;
@@ -1222,7 +1222,7 @@ static void check_alignment(ID3D11Texture2D *vr, Slot *s, int mode)
 	g_chk.stage = 2;
 	double mae = n ? sum / (double)n : 0;
 	bool bad = mae > 12.0;   // of 1023; a real offset or scale gives tens, conversion differences about 1
-	slfc_log("[SLFC] check at %ux%u: our luma vs Steam Link's differs by %.2f of 1023 on average -> %s", g.w, g.h, mae,
+	rubi_log("[RuBi] check at %ux%u: our luma vs Steam Link's differs by %.2f of 1023 on average -> %s", g.w, g.h, mae,
 	         bad ? "NOT aligned: Steam Link's own 4:2:0 picture at this size" : "aligned");
 	if (bad) { g_chk.bad_w = g.w; g_chk.bad_h = g.h; }
 }
@@ -1231,8 +1231,8 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 {
 	// 0.4.0: Steam Link pacing patches, switched live (runs on Steam Link's encode thread, which runs the patched code)
 	settings_poll();
-	vrl_patch::set(vrl_patch::kFasterRecovery, g_set.faster_recovery != 0, slfc_log);
-	vrl_patch::set(vrl_patch::kNoSlowReset, g_set.no_slow_reset != 0, slfc_log);
+	vrl_patch::set(vrl_patch::kFasterRecovery, g_set.faster_recovery != 0, rubi_log);
+	vrl_patch::set(vrl_patch::kNoSlowReset, g_set.no_slow_reset != 0, rubi_log);
 	// The atlas watch is normally set up when vrlink creates its device; if that happened before this driver was
 	// ready, set it up now (the atlas of the next stream will be found).
 	if (!g_orig_ct2d && g_active.load() && p && p->inputBuffer && !pyrowave_present()) {
@@ -1256,7 +1256,7 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 		if (rs != NV_ENC_SUCCESS && rs != NV_ENC_ERR_NEED_MORE_INPUT) {   // 0.2.3: stock encodes that fail
 			static int n;
 			if (n++ < 10)
-				slfc_log("[SLFC] Steam Link's own encode %ux%u failed (%d: %s)", p ? p->inputWidth : 0, p ? p->inputHeight : 0, rs,
+				rubi_log("[RuBi] Steam Link's own encode %ux%u failed (%d: %s)", p ? p->inputWidth : 0, p ? p->inputHeight : 0, rs,
 				         g_lasterr ? g_lasterr(encoder) : "?");
 			log_device_state("encode failed");
 		}
@@ -1280,19 +1280,19 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 		if (ok) gpu_priority_apply(dev);   // 0.5.0
 		const double td = now_ms();
 		ok = ok && init_size(encoder, p->inputWidth, p->inputHeight, g_cfg_ph);
-		if (first) slfc_log("[SLFC] setup on the first packed frame: device %.1f ms, pictures %.1f ms", td - ts, now_ms() - td);
+		if (first) rubi_log("[RuBi] setup on the first packed frame: device %.1f ms, pictures %.1f ms", td - ts, now_ms() - td);
 		if (dev) dev->Release();
 		if (ok && !atlas_view(p->inputWidth, p->inputHeight)) {
 			static int warned;
 			if (warned++ < 3)
-				slfc_log("[SLFC] no RGB atlas for %ux%u: Steam Link's own 4:2:0 picture this frame", p->inputWidth, p->inputHeight);
+				rubi_log("[RuBi] no RGB atlas for %ux%u: Steam Link's own 4:2:0 picture this frame", p->inputWidth, p->inputHeight);
 			mode = kModeCopy;
 		}
 		if (ok && g_chk.bad_w == p->inputWidth && g_chk.bad_h == p->inputHeight) mode = kModeCopy;
 		g_aq_cell = qmap_cell(p);   // 0.4.0
 		if (g_set.adaptive && !g_aq_cell) {
 			static bool told;
-			if (!told) { told = true; slfc_log("[SLFC] adaptive quantisation: Steam Link sent no QP map, so it has nothing to add to - off"); }
+			if (!told) { told = true; rubi_log("[RuBi] adaptive quantisation: Steam Link sent no QP map, so it has nothing to add to - off"); }
 		}
 		if (ok) s = build(static_cast<ID3D11Texture2D *>(vr), mode);
 		if (s) check_alignment(static_cast<ID3D11Texture2D *>(vr), s, mode);
@@ -1308,7 +1308,7 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 			rr = g_reconf(encoder, &b);
 		}
 		if (g_fail++ < 5)
-			slfc_log("[SLFC] could not build the packed picture (texture %s, %s); back to Steam Link's own picture (%s), "
+			rubi_log("[RuBi] could not build the packed picture (texture %s, %s); back to Steam Link's own picture (%s), "
 			         "stock for the rest of this stream", vr ? "found" : "NOT found",
 			         p->bufferFmt == NV_ENC_BUFFER_FORMAT_NV12 ? "8-bit NV12 input: full colour needs 10-bit" : "unexpected input format",
 			         rr == NV_ENC_SUCCESS ? "done" : "reconfigure failed");
@@ -1358,14 +1358,14 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 			s->out = nullptr;
 			re = g_encode(encoder, p);
 		}
-		slfc_log("[SLFC] EncodePicture (packed %ux%u) failed (%d: %s); back to Steam Link's own picture at %ux%u: %s (%d)",
+		rubi_log("[RuBi] EncodePicture (packed %ux%u) failed (%d: %s); back to Steam Link's own picture at %ux%u: %s (%d)",
 		         g.w, g.ph, r, g_lasterr ? g_lasterr(encoder) : "?", fw, fh,
 		         rr != NV_ENC_SUCCESS ? "reconfigure failed" : re == NV_ENC_SUCCESS || re == NV_ENC_ERR_NEED_MORE_INPUT ? "ok" : "encode failed",
 		         rr != NV_ENC_SUCCESS ? rr : re);
 		return re;
 	}
 	if (g_frames % 1440 == 0) {
-		slfc_log("[SLFC] %llu frames, %llu packed (%s); our part of EncodePicture avg %.3f ms max %.3f ms",
+		rubi_log("[RuBi] %llu frames, %llu packed (%s); our part of EncodePicture avg %.3f ms max %.3f ms",
 		         (unsigned long long)g_frames, (unsigned long long)g_packed,
 		         mode_name(mode), g_ms_sum / 1440.0, g_ms_max);
 		g_ms_sum = 0; g_ms_max = 0;
@@ -1411,7 +1411,7 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 {
 	settings_poll();
 	if (ip && ip->version == NV_ENC_INITIALIZE_PARAMS_VER)
-		slfc_log("[SLFC] NvEncInitializeEncoder %s %ux%u (max %ux%u)%s", codec_name(ip->encodeGUID), ip->encodeWidth,
+		rubi_log("[RuBi] NvEncInitializeEncoder %s %ux%u (max %ux%u)%s", codec_name(ip->encodeGUID), ip->encodeWidth,
 		         ip->encodeHeight, ip->maxEncodeWidth, ip->maxEncodeHeight, g_active.load() ? "" : " - inactive");
 	g.failed = false;   // a new stream: try again
 	memset(g_failed, 0, sizeof(g_failed));
@@ -1428,14 +1428,14 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 		if (rc_apply(q, cfg)) {
 			NVENCSTATUS r = g_init(encoder, &q);
 			if (r == NV_ENC_SUCCESS) {
-				slfc_log("[SLFC] NVENC for this stream: preset %s, tuning %s%s%s", preset_name(q.presetGUID),
+				rubi_log("[RuBi] NVENC for this stream: preset %s, tuning %s%s%s", preset_name(q.presetGUID),
 				         tuning_name((int)q.tuningInfo), q.encodeConfig && g_rc.two_pass ? ", two-pass (quarter resolution)" : "",
 				         q.encodeConfig && g_rc.aq ? ", spatial AQ" : "");
 				if ((g_rc.two_pass || g_rc.aq) && !ip->encodeConfig)
-					slfc_log("[SLFC]   two-pass / AQ: Steam Link gave no encoder config to change - left stock");
+					rubi_log("[RuBi]   two-pass / AQ: Steam Link gave no encoder config to change - left stock");
 				return r;
 			}
-			slfc_log("[SLFC] NVENC refused our preset / tuning / two-pass / AQ (%d: %s): Steam Link's own settings for this stream",
+			rubi_log("[RuBi] NVENC refused our preset / tuning / two-pass / AQ (%d: %s): Steam Link's own settings for this stream",
 			         r, g_lasterr ? g_lasterr(encoder) : "?");
 		}
 		g_rc.on = false;
@@ -1447,7 +1447,7 @@ static NVENCSTATUS NVENCAPI hook_Destroy(void *encoder)
 {
 	if (g.encoder == encoder) {
 		release_slots(true);
-		slfc_log("[SLFC] encoder destroyed: our pictures released");
+		rubi_log("[RuBi] encoder destroyed: our pictures released");
 	}
 	if (g_cfg_encoder == encoder) g_cfg_encoder = nullptr;
 	{
@@ -1474,11 +1474,11 @@ static NVENCSTATUS NVENCAPI hook_CreateInstance(NV_ENCODE_API_FUNCTION_LIST *lis
 	NVENCSTATUS r = orig(list);
 	if (r != NV_ENC_SUCCESS || !list) return r;
 	if (pyrowave_present()) {
-		slfc_log("[SLFC] Steam Link Pyrowave is loaded in SteamVR: staying out (disable one of the two)");
+		rubi_log("[RuBi] Steam Link Pyrowave is loaded in SteamVR: staying out (disable one of the two)");
 		return r;
 	}
 	if (list->version != NV_ENCODE_API_FUNCTION_LIST_VER) {
-		slfc_log("[SLFC] NVENC function list version 0x%08x (expected 0x%08x): staying out", list->version,
+		rubi_log("[RuBi] NVENC function list version 0x%08x (expected 0x%08x): staying out", list->version,
 		         NV_ENCODE_API_FUNCTION_LIST_VER);
 		return r;
 	}
@@ -1493,7 +1493,7 @@ static NVENCSTATUS NVENCAPI hook_CreateInstance(NV_ENCODE_API_FUNCTION_LIST *lis
 	swap_entry(list->nvEncMapInputResource, g_map, (PNVENCMAPINPUTRESOURCE)hook_Map);
 	swap_entry(list->nvEncDestroyEncoder, g_destroy, (PNVENCDESTROYENCODER)hook_Destroy);
 	g_active.store(g_init && g_reconf && g_encode && g_lock && g_register && g_map && g_unmap && g_unregister && g_destroy);
-	slfc_log("[SLFC] NVENC function list patched (%s)", g_active.load() ? "active" : "INCOMPLETE, inactive");
+	rubi_log("[RuBi] NVENC function list patched (%s)", g_active.load() ? "active" : "INCOMPLETE, inactive");
 	return r;
 }
 
@@ -1557,7 +1557,7 @@ static DWORD WINAPI scan_thread(LPVOID)
 		if (m && !seen.count(m)) {
 			seen.insert(m);
 			if (pyrowave_present()) {
-				slfc_log("[SLFC] Steam Link Pyrowave is loaded in SteamVR: not hooking (disable one of the two)");
+				rubi_log("[RuBi] Steam Link Pyrowave is loaded in SteamVR: not hooking (disable one of the two)");
 			} else {
 				int a = patch_import(m, "NvEncodeAPICreateInstance", reinterpret_cast<FARPROC>(hook_CreateInstance),
 				                     &g_orig_create, [](const char *d) { return istarts(d, "nvencodeapi"); });
@@ -1568,7 +1568,7 @@ static DWORD WINAPI scan_thread(LPVOID)
 				                     });
 				int c = patch_import(m, "D3D11CreateDevice", reinterpret_cast<FARPROC>(hook_D3D11CreateDevice), &g_orig_d3d,
 				                     [](const char *d) { return istarts(d, "d3d11"); });
-				slfc_log("[SLFC] driver_vrlink.dll found: patched imports CreateInstance=%d GetProcAddress=%d D3D11CreateDevice=%d",
+				rubi_log("[RuBi] driver_vrlink.dll found: patched imports CreateInstance=%d GetProcAddress=%d D3D11CreateDevice=%d",
 				         a, b, c);
 			}
 		}
@@ -1580,17 +1580,17 @@ static DWORD WINAPI scan_thread(LPVOID)
 // ---------------------------------------------------------------------------------------------------------------
 // SteamVR driver (from driver_slp.cpp)
 // ---------------------------------------------------------------------------------------------------------------
-class SlfcProvider : public vr::IServerTrackedDeviceProvider
+class RubiProvider : public vr::IServerTrackedDeviceProvider
 {
 public:
 	vr::EVRInitError Init(vr::IVRDriverContext *ctx) override
 	{
 		VR_INIT_SERVER_DRIVER_CONTEXT(ctx);
-		if (temp_flag("slfc_off")) {
-			slfc_log("[SLFC] %%TEMP%%\\slfc_off present: inactive");
+		if (temp_flag("rubi_off") || temp_flag("slfc_off")) {   // slfc_off: the old name's switch
+			rubi_log("[RuBi] %%TEMP%%\\rubi_off (or slfc_off) present: inactive");
 			return vr::VRInitError_None;
 		}
-		slfc_log("[SLFC] Steam Link Full Colour driver %s loaded", SLFC_VERSION);
+		rubi_log("[RuBi] RuBi driver %s loaded", RUBI_VERSION);
 		if (!m_thread) m_thread = CreateThread(nullptr, 0, scan_thread, nullptr, 0, nullptr);
 		return vr::VRInitError_None;
 	}
@@ -1609,7 +1609,7 @@ private:
 	HANDLE m_thread = nullptr;
 };
 
-static SlfcProvider g_provider;
+static RubiProvider g_provider;
 
 extern "C" __declspec(dllexport) void *HmdDriverFactory(const char *interface_name, int *return_code)
 {

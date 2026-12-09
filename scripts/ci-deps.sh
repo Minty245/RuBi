@@ -1,5 +1,5 @@
 #!/bin/bash
-# Steam Link Full Colour - build the app's dependencies (FreeType + RmlUi with MinGW) into one folder. Used by the
+# RuBi - build the app's dependencies (FreeType + RmlUi with MinGW) into one folder. Used by the
 # GitHub workflow; works the same locally on Ubuntu 24.04 with mingw-w64, cmake and ninja installed.
 #
 #   scripts/ci-deps.sh ~/deps   ->  ~/deps/win, for RMLUI_PREFIX

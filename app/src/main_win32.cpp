@@ -1,4 +1,4 @@
-// Steam Link Full Colour app - Windows entry point (desktop window only).
+// RuBi app - Windows entry point (desktop window only).
 // Based on the Steam Link Pyrowave app (same author, MIT).
 // SPDX-License-Identifier: MIT
 #include "RmlUi_Include_GL3.h"
@@ -25,8 +25,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const wchar_t *kWndClass = L"SteamLinkFullColourWindow";
-const wchar_t *kTitle = L"Steam Link Full Colour";
+const wchar_t *kWndClass = L"RuBiWindow";
+const wchar_t *kTitle = L"RuBi";
 
 fs::path exe_dir()
 {
@@ -37,7 +37,7 @@ fs::path exe_dir()
 
 void log_line(const char *fmt, ...)
 {
-    static fs::path p = slfc::data_dir() / "logs" / "app.log";
+    static fs::path p = rubi::data_dir() / "logs" / "app.log";
     FILE *f = _wfopen(p.c_str(), L"a");
     if (!f) return;
     SYSTEMTIME st;
@@ -67,7 +67,7 @@ void open_path(const std::string &utf8)
     if ((INT_PTR)r <= 32) ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + w + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
 }
 
-// The install folder: <install>\app\SteamLinkFullColour\SteamLinkFullColour.exe (frame\ and the scripts are in
+// The install folder: <install>\app\RuBi\RuBi.exe (frame\ and the scripts are in
 // <install>). Run from a build folder, the exe's own folder.
 fs::path install_dir()
 {
@@ -107,7 +107,7 @@ void run_headset(const std::string &what)
     fs::path ps1 = install_dir() / L"Install-Frame.ps1";
     std::error_code ec;
     if (!fs::exists(ps1, ec)) {
-        MessageBoxW(nullptr, L"Install-Frame.ps1 is missing from the install folder. Reinstall Steam Link Full Colour.", kTitle,
+        MessageBoxW(nullptr, L"Install-Frame.ps1 is missing from the install folder. Reinstall RuBi.", kTitle,
                     MB_ICONERROR);
         return;
     }
@@ -225,7 +225,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 int run_desktop(HINSTANCE inst, const std::string &show)
 {
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\SteamLinkFullColourApp");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\RuBiApp");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND other = FindWindowW(kWndClass, nullptr)) {
             ShowWindow(other, SW_RESTORE);
@@ -275,7 +275,7 @@ int run_desktop(HINSTANCE inst, const std::string &show)
     Rml::SetTextInputHandler(&d.ime);
     Rml::Initialise();
     std::string assets = (exe_dir() / L"assets").u8string();
-    slfc::App::load_fonts(assets);
+    rubi::App::load_fonts(assets);
     RECT cr;
     GetClientRect(d.hwnd, &cr);
     d.w = cr.right;
@@ -284,16 +284,16 @@ int run_desktop(HINSTANCE inst, const std::string &show)
     d.ctx->SetDensityIndependentPixelRatio(s);
     ren.SetViewport(d.w, d.h);
 
-    slfc::PlatformHooks hooks;
+    rubi::PlatformHooks hooks;
     hooks.open_path = open_path;
     hooks.run_headset = run_headset;
     hooks.steamvr_running = steamvr_running;
     hooks.install_dir = install_dir().u8string();
     hooks.version = app_version();
     {
-        slfc::App app(d.ctx, assets, hooks);
+        rubi::App app(d.ctx, assets, hooks);
         if (!app.ok()) {
-            MessageBoxW(d.hwnd, L"The interface files are missing (assets folder next to SteamLinkFullColour.exe).", kTitle, MB_ICONERROR);
+            MessageBoxW(d.hwnd, L"The interface files are missing (assets folder next to RuBi.exe).", kTitle, MB_ICONERROR);
             return 1;
         }
         if (!show.empty()) app.show(show);

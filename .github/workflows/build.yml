@@ -1,6 +1,6 @@
 # Builds the PC package on every push and pull request (downloadable from the run's Artifacts).
 # Publishing a GitHub release builds that release's tag and attaches the package to it, named after the tag
-# (v1.0.0 -> SteamLinkFullColour-PC-1.0.0.zip), plus the headset package it ships (the Steam Link Pyrowave release
+# (v1.0.0 -> RuBi-PC-1.0.0.zip), plus the headset package it ships (the Steam Link Pyrowave release
 # named in HEADSET_VERSION), so the headset part can also be downloaded on the Frame from this release page.
 name: Build
 
@@ -52,7 +52,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SteamLinkFullColour-${{ env.VERSION }}
+          name: RuBi-${{ env.VERSION }}
           path: dist/*.*
 
       - name: Attach to the release

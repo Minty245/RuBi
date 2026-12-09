@@ -1,12 +1,12 @@
 <#
-  Steam Link Full Colour - install the headset part on the Steam Frame over SSH.
+  RuBi - install the headset part on the Steam Frame over SSH.
 
   The headset part is Steam Link Pyrowave's Frame package (same author), shipped in frame\ next to this script and
   installed with full colour on. It rebuilds the packed full colour picture on the Frame. It needs SSH on the Frame
   once (Desktop Mode, Konsole: "passwd" to set a password, then "sudo systemctl enable --now sshd") and the Windows
   OpenSSH client (built into Windows 10/11). You type the Frame password yourself when ssh asks; it is never stored.
 
-  Sign-in key: the first install makes an SSH key for this PC (%LOCALAPPDATA%\SteamLinkFullColour\ssh) and adds it to
+  Sign-in key: the first install makes an SSH key for this PC (%LOCALAPPDATA%\RuBi\ssh) and adds it to
   the Frame (~/.ssh/authorized_keys), so it asks for the password once and later installs need none. -Uninstall takes
   the key off the Frame again. -NoKey: no key, the password every time.
 
@@ -28,7 +28,7 @@ param(
     [switch]$FromApp    # started from the app: keep the window open at the end
 )
 $ErrorActionPreference = 'Stop'
-$data = Join-Path $env:LOCALAPPDATA 'SteamLinkFullColour'
+$data = Join-Path $env:LOCALAPPDATA 'RuBi'
 $state = Join-Path $data 'headset.txt'
 
 function Read-State {
@@ -45,7 +45,7 @@ function Save-State($s) {
 # ---- sign-in key ----
 $keyDir = Join-Path $data 'ssh'
 $key = Join-Path $keyDir 'id_ed25519'
-$keyName = "steam-link-full-colour@$($env:COMPUTERNAME -replace '[^A-Za-z0-9_.-]', '')"
+$keyName = "rubi@$($env:COMPUTERNAME -replace '[^A-Za-z0-9_.-]', '')"
 $base = @('-o', 'StrictHostKeyChecking=accept-new')
 function Get-SshArgs { if (-not $NoKey -and (Test-Path $key)) { return $base + @('-i', $key, '-o', 'IdentitiesOnly=yes') } return $base }
 function Get-PublicKey { return (Get-Content "$key.pub" | Select-Object -First 1).Trim() }
@@ -86,7 +86,7 @@ function Finish($code) {
 
 try {
     $title = if ($Uninstall) { 'remove the headset part' } else { 'install the headset part' }
-    Write-Host "Steam Link Full Colour - $title" -ForegroundColor Cyan
+    Write-Host "RuBi - $title" -ForegroundColor Cyan
     $ssh = Get-Command ssh.exe -ErrorAction SilentlyContinue
     $scp = Get-Command scp.exe -ErrorAction SilentlyContinue
     if (-not $ssh -or -not $scp) { throw 'The Windows OpenSSH client is missing: Settings > System > Optional features > add "OpenSSH Client".' }
@@ -114,7 +114,7 @@ try {
         if (Test-Path "$key.pub") {
             # the key line goes first: a reboot at the end of uninstall.sh ends the session
             $pub = Get-PublicKey
-            $unkey = "f=~/.ssh/authorized_keys; if [ -f `$f ]; then (umask 077; grep -vxF '$pub' `$f > `$f.slfc; mv `$f.slfc `$f); fi; "
+            $unkey = "f=~/.ssh/authorized_keys; if [ -f `$f ]; then (umask 077; grep -vxF '$pub' `$f > `$f.rubi; mv `$f.rubi `$f); fi; "
         }
         & ssh.exe @(Get-SshArgs) -t $target "$unkey[ -f ~/.local/lib/slp/uninstall.sh ] && bash ~/.local/lib/slp/uninstall.sh$rb || echo 'The headset part was not installed.'"
         # a reboot ends the SSH session, so ssh may report the dropped connection (255)
@@ -131,7 +131,7 @@ try {
         $pkg = Get-ChildItem -LiteralPath $from -Filter 'SteamLinkPyrowave-Frame-*.tar.gz' -ErrorAction SilentlyContinue |
             Sort-Object Name -Descending | Select-Object -First 1
     }
-    if (-not $pkg) { throw "The headset package is missing ($from\SteamLinkPyrowave-Frame-*.tar.gz). Reinstall Steam Link Full Colour." }
+    if (-not $pkg) { throw "The headset package is missing ($from\SteamLinkPyrowave-Frame-*.tar.gz). Reinstall RuBi." }
     $version = $pkg.Name -replace '^SteamLinkPyrowave-Frame-', '' -replace '\.tar\.gz$', ''
     $dir = $pkg.Name -replace '\.tar\.gz$', ''
 

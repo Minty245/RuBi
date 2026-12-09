@@ -1,4 +1,7 @@
-# Steam Link Full Colour
+# RuBi
+
+*Full colour for Steam Link.* Formerly **Steam Link Full Colour (SLFC)**; installing RuBi replaces it and keeps your
+settings.
 
 Full-colour HEVC for Steam Link VR on the **Steam Frame**: colour at full resolution (4:4:4) or half resolution
 (4:2:2) instead of the usual quarter (4:2:0). Red text, coloured UI and fine saturated detail stay sharp instead of
@@ -20,7 +23,7 @@ networking, pacing and bitrate setting. It is still HEVC, encoded by Steam Link'
 - Steam Link's foveation applied to the colour too (the bits still go where you look).
 - A 64x64 tiled 4:4:4 layout, so each area's colour is coded at that area's own quality.
 - A desktop app (new in 1.0.0) for the settings, the live status and installing the headset part.
-- Optional, all off by default: SLFC's own adaptive quantisation (cleaner flat areas for about 0.1 ms), NVENC
+- Optional, all off by default: RuBi's own adaptive quantisation (cleaner flat areas for about 0.1 ms), NVENC
   two-pass and AQ, encoder preset/tuning/GPU-priority experiments, and two in-memory Steam Link pacing switches
   (faster recovery after a hitch, no encoder reset on a slow frame).
 
@@ -53,7 +56,7 @@ one PC; luma adjustment, adaptive quality and both pacing switches on, encoder s
 
 ## Install
 
-Download `SteamLinkFullColour-PC-<version>.zip` from the release page and extract it.
+Download `RuBi-PC-<version>.zip` from the release page and extract it.
 
 **PC**
 
@@ -61,8 +64,8 @@ Download `SteamLinkFullColour-PC-<version>.zip` from the release page and extrac
 2. If Steam Link Pyrowave's PC part is installed, turn it off: both hook the same encoder, and this driver stays
    inactive while Pyrowave's is loaded. Create an empty file `%TEMP%\slp_driver_disabled` (delete it to turn
    Pyrowave back on).
-3. Double-click `Install.cmd`. It installs to `%LOCALAPPDATA%\Programs\SteamLinkFullColour` (no administrator
-   rights), registers the SteamVR driver, adds **Steam Link Full Colour** to the Start menu and an uninstall entry to
+3. Double-click `Install.cmd`. It installs to `%LOCALAPPDATA%\Programs\RuBi` (no administrator
+   rights), registers the SteamVR driver, adds **RuBi** to the Start menu and an uninstall entry to
    *Settings > Apps*, then opens the app on its Headset page.
 
 **Steam Frame** (once, and again after an update that ships a newer headset part)
@@ -75,7 +78,7 @@ version is in `HEADSET_VERSION`. You do not need to use the Pyrowave codec, and 
 2. In the app, open **Headset** and press **Install or update on the Frame** (or double-click `Install-Frame.cmd`). A
    window asks for the Frame's address (its name, or the IP address shown in the Frame's Wi-Fi settings) and the
    Frame's password. You type it yourself; it is never stored. The first install also sets up an SSH sign-in key for
-   this PC (in `%LOCALAPPDATA%\SteamLinkFullColour\ssh`, added to `~/.ssh/authorized_keys` on the Frame), so later
+   this PC (in `%LOCALAPPDATA%\RuBi\ssh`, added to `~/.ssh/authorized_keys` on the Frame), so later
    updates need no password. Anyone who can read your Windows files could use that key to sign in to the Frame, as
    with a saved password. **Remove from the Frame** takes it off again; `Install-Frame.cmd -NoKey` skips it.
 3. Say yes when it offers to reboot the Frame.
@@ -95,8 +98,8 @@ Then start SteamVR and stream to the Frame as usual.
 
 ## Settings
 
-The app (Start menu > **Steam Link Full Colour**) has every setting, shows what the driver is doing and the latency
-from Steam Link's own timing captures. It saves to `%LOCALAPPDATA%\SteamLinkFullColour\settings.txt`, which you can
+The app (Start menu > **RuBi**) has every setting, shows what the driver is doing and the latency
+from Steam Link's own timing captures. It saves to `%LOCALAPPDATA%\RuBi\settings.txt`, which you can
 also edit by hand (`settings.example.txt` documents every line). Changes apply within a second unless noted.
 
 - `mode` (the app's **Colour** choice): `off` (Steam Link's own 4:2:0 stream), `422`, `444f` (**4:4:4 Foveated**,
@@ -115,7 +118,7 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 
 ### Optional: picture quality (all off by default; app: Stream > Quality)
 
-- `adaptive`: `1` turns on SLFC's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
+- `adaptive`: `1` turns on RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
   busy, detailed areas fewer, where the errors are hidden. It does the job of NVENC's `aq` in a small GPU pass instead
   of inside NVENC (about 0.1 ms per frame, no extra encode time), and it keeps Steam Link's foveation (the periphery
   stays cheap). `adaptive_strength` is `0.2`–`3` (default `1.0`). Switches live, with a full colour mode on (with
@@ -127,14 +130,14 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 
 ### Optional: encoder latency experiments (1.0.0, all off by default; app: Advanced > Encoder)
 
-At each stream start, `slfc.log` lists Steam Link's own encoder settings (`Steam Link's encoder: preset ..., tuning
+At each stream start, `rubi.log` lists Steam Link's own encoder settings (`Steam Link's encoder: preset ..., tuning
 ...`). Compare the Enc band in Steam Link's debug graph with each option on and off.
 
 - `preset`: `1`–`7` uses NVENC preset P1 (fastest) to P7 (best quality) instead of Steam Link's own (P2); `0` =
   Steam Link's. Applies from the next stream start.
 - `tuning`: `ull` (ultra-low latency), `ll` (low latency) or `hq` instead of Steam Link's own; `0` = Steam Link's.
   Applies from the next stream start.
-- `gpu_priority`: `-7`–`7`, the GPU priority of Steam Link's video work (its colour conversion and copies, and SLFC's
+- `gpu_priority`: `-7`–`7`, the GPU priority of Steam Link's video work (its colour conversion and copies, and RuBi's
   packing), so it doesn't wait behind the game when the GPU is busy; `0` = leave it. Switches live. Windows may
   refuse values above 0; the log says so. Like `adaptive`, it only acts with a full colour mode on.
 - If NVENC refuses a preset or tuning, that stream runs with Steam Link's own settings (logged).
@@ -162,38 +165,38 @@ each, with nothing else changed:
   game-to-photon time, which adds the wait until the Frame's display shows the picture, so it reads much higher than
   the debug graph's total. Compare either figure between modes, not one against the other.
 - **Steam Link's debug graph** shows the encode, network and decode bands live.
-- The app also shows SLFC's own share of each encode (usually well under 1 ms).
+- The app also shows RuBi's own share of each encode (usually well under 1 ms).
 
 ## Uninstall
 
-*Settings > Apps > Steam Link Full Colour*, or `Uninstall.cmd`. Settings, logs and the SSH key are kept (in
-`%LOCALAPPDATA%\SteamLinkFullColour`; delete that folder to remove them). The headset part stays on
+*Settings > Apps > RuBi*, or `Uninstall.cmd`. Settings, logs and the SSH key are kept (in
+`%LOCALAPPDATA%\RuBi`; delete that folder to remove them). The headset part stays on
 the Frame (it does nothing to normal streams); remove it first from the app's Headset page if you want it gone too.
 To switch full colour off without uninstalling, choose **Off** in the app, or create an empty file
-`%TEMP%\slfc_off` (read when SteamVR starts) to keep the driver from loading.
+`%TEMP%\rubi_off` (read when SteamVR starts) to keep the driver from loading.
 
 ## Troubleshooting
 
-- **Logs:** PC `%LOCALAPPDATA%\SteamLinkFullColour\logs\slfc.log` (Advanced > Open the driver log in the app);
+- **Logs:** PC `%LOCALAPPDATA%\RuBi\logs\rubi.log` (Advanced > Open the driver log in the app);
   headset `/tmp/slp_layer/` ("HEVC FULL COLOUR" lines).
 - **Scrambled or striped picture:** the headset part is missing, too old (`444f` needs 1.2.0), or full colour is not
   enabled on the headset, or the Frame wasn't rebooted after installing. Choose Off in the app, then install the
   headset part from the Headset page.
 - **The app says the driver hasn't run:** start SteamVR with Steam Link. If it still says so, check that
-  `%TEMP%\slfc_off` doesn't exist and run `Install.cmd` again.
+  `%TEMP%\rubi_off` doesn't exist and run `Install.cmd` again.
 - **The app warns that Steam Link Pyrowave is loaded:** both hook the same encoder; turn one of them off (see Install).
 - **The headset install can't connect:** check SSH is on (Install, step 1), the address (the Frame's Wi-Fi settings
   show its IP address) and that the PC and Frame are on the same network.
-- **Is an option on?** The app shows the settings in force. `slfc.log` repeats them whenever they change; `adaptive`
+- **Is an option on?** The app shows the settings in force. `rubi.log` repeats them whenever they change; `adaptive`
   also logs `adaptive quantisation ready` once it runs, and the pacing switches log `[vrlink patch] ... on`.
 - **Steam Link stops with "Frame N not in expected state":** a rare failure at stream start, seen when SteamVR, the
   stream and a game all start at once. Restart SteamVR. If it happens with a recent version, please open an issue
-  with `slfc.log` and the time it happened.
+  with `rubi.log` and the time it happened.
 - Other tools that hook Steam Link's encoder can conflict with this one.
 
 ## How it works
 
-- **PC** (`pc/driver/slfc.cpp`): a SteamVR driver that hooks Steam Link's NVENC calls. For each frame it rebuilds the
+- **PC** (`pc/driver/rubi.cpp`): a SteamVR driver that hooks Steam Link's NVENC calls. For each frame it rebuilds the
   picture from Steam Link's RGB view atlas into a taller 10-bit picture with D3D11 pixel shaders, using Steam Link's
   own colour conversion, and encodes it with Steam Link's NVENC session. A small SEI marker in the stream carries the
   layout. The QP map is extended so foveation covers the colour planes. A one-time check compares its brightness
@@ -212,11 +215,11 @@ From Linux (Ubuntu 24.04) with MinGW-w64, cmake and ninja:
 
 ```
 scripts/ci-deps.sh ~/deps          # FreeType + RmlUi for the app, once
-RMLUI_PREFIX=~/deps/win ./build.sh  # -> dist/SteamLinkFullColour-PC-<version>.zip
+RMLUI_PREFIX=~/deps/win ./build.sh  # -> dist/RuBi-PC-<version>.zip
 ```
 
 `build.sh` downloads the Steam Link Pyrowave Frame release named in `HEADSET_VERSION` once (into `build/frame`) and
-ships it unchanged; `FRAME_PACKAGE=<file>` uses a local one instead. On Linux, `app/` also builds `slfc_preview`, an
+ships it unchanged; `FRAME_PACKAGE=<file>` uses a local one instead. On Linux, `app/` also builds `rubi_preview`, an
 offscreen harness that renders the app's pages to an image.
 
 The GitHub workflow (`.github/workflows/build.yml`) builds on every push (the package is under the run's Artifacts),

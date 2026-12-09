@@ -1,4 +1,4 @@
-// Steam Link Full Colour app - settings.txt, the driver's log, and Steam Link's latency captures.
+// RuBi app - settings.txt, the driver's log, and Steam Link's latency captures.
 // Based on the Steam Link Pyrowave app (same author, MIT).
 // SPDX-License-Identifier: MIT
 #pragma once
@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-namespace slfc {
+namespace rubi {
 
-// %LOCALAPPDATA%\SteamLinkFullColour\ on Windows (created if missing); $SLFC_DATA_DIR or ./data/ elsewhere.
+// %LOCALAPPDATA%\RuBi\ on Windows (created if missing); $RUBI_DATA_DIR or ./data/ elsewhere.
 std::filesystem::path data_dir();
 
 // settings.txt as numbers. Text values map to numbers: mode off=-1 422=1 444=3 444f=4; tuning 0 hq=1 ll=2 ull=3.
@@ -41,14 +41,14 @@ private:
     std::string error_;
 };
 
-// What the driver's log (logs\slfc.log) says about the current session.
+// What the driver's log (logs\rubi.log) says about the current session.
 struct Status {
     bool log_found = false;
     bool live = false;               // the encoder is open: a stream started and "encoder destroyed" hasn't followed
     std::string driver_version;      // from "driver X loaded"
     std::string mode;                // "4:4:4 in the gaze insets", "4:2:2", ... (last summary or reconfigure line)
     int width = 0, height = 0, packed_height = 0;
-    double our_ms = -1, our_max_ms = -1; // SLFC's part of each encode
+    double our_ms = -1, our_max_ms = -1; // RuBi's part of each encode
     bool pyrowave_conflict = false;  // "Steam Link Pyrowave is loaded in SteamVR: staying out"
     bool adaptive_ready = false;
     int pacing_on = 0;               // "[vrlink patch] ... on" lines since the last load
@@ -80,9 +80,9 @@ struct LatencyCapture {
     double decode_ms = 0;   // Decode Start -> Decode End (incl. the headset's full colour rebuild)
     double display_ms = 0;  // Decode End -> Submit Illumination
 };
-std::filesystem::path steam_logs_dir();   // $SLFC_STEAM_LOGS overrides
+std::filesystem::path steam_logs_dir();   // $RUBI_STEAM_LOGS overrides
 const LatencyCapture &read_latest_capture(const std::filesystem::path &logs_dir, LatencyCapture &cache);
 
 double now_seconds();
 
-} // namespace slfc
+} // namespace rubi

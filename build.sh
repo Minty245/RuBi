@@ -1,5 +1,5 @@
 #!/bin/sh
-# Steam Link Full Colour: build the PC package (cross-compiled with MinGW-w64) into dist/.
+# RuBi: build the PC package (cross-compiled with MinGW-w64) into dist/.
 #
 #   RMLUI_PREFIX=~/deps/win ./build.sh
 #
@@ -13,24 +13,24 @@ cd "$(dirname "$0")"
 ROOT=$(pwd)
 VERSION=${VERSION:-$(cat VERSION)}
 : "${RMLUI_PREFIX:?set RMLUI_PREFIX to the MinGW RmlUi install (scripts/ci-deps.sh)}"
-OUT=dist/SteamLinkFullColour-PC-$VERSION
+OUT=dist/RuBi-PC-$VERSION
 rm -rf "$OUT" "$OUT.zip"
 
 # SteamVR driver
-mkdir -p "$OUT/driver/slfc/bin/win64"
+mkdir -p "$OUT/driver/rubi/bin/win64"
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -static-libgcc -static-libstdc++ \
     -Ipc/third_party/nvenc -Ipc/third_party/openvr -Wall -Wno-unknown-pragmas \
-    -DSLFC_VERSION=\"$VERSION\" pc/driver/slfc.cpp -o "$OUT/driver/slfc/bin/win64/driver_slfc.dll" -luuid -lpsapi
-cp pc/driver/driver.vrdrivermanifest "$OUT/driver/slfc/"
+    -DRUBI_VERSION=\"$VERSION\" pc/driver/rubi.cpp -o "$OUT/driver/rubi/bin/win64/driver_rubi.dll" -luuid -lpsapi
+cp pc/driver/driver.vrdrivermanifest "$OUT/driver/rubi/"
 
 # App
 cmake -S app -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/x86_64-w64-mingw32.cmake" \
     -DCMAKE_FIND_ROOT_PATH="$RMLUI_PREFIX" -DRmlUi_DIR="$RMLUI_PREFIX/lib/cmake/RmlUi" >/dev/null
 ninja -C build/app >/dev/null
-A="$OUT/app/SteamLinkFullColour"
+A="$OUT/app/RuBi"
 mkdir -p "$A/assets/fonts" "$A/licenses"
-cp build/app/SteamLinkFullColour.exe "$A/"
-x86_64-w64-mingw32-strip "$A/SteamLinkFullColour.exe"
+cp build/app/RuBi.exe "$A/"
+x86_64-w64-mingw32-strip "$A/RuBi.exe"
 cp app/assets/main.rml app/assets/app.rcss app/assets/logo.tga "$A/assets/"
 cp app/assets/fonts/*.ttf app/assets/fonts/*.txt "$A/assets/fonts/"
 cp app/third_party/rmlui_backends/LICENSE-RmlUi.txt app/third_party/licenses/*.txt "$A/licenses/"
@@ -63,5 +63,5 @@ done
 sed 's/\r*$/\r/' LICENSE > "$OUT/LICENSE.txt"
 echo "$VERSION" > "$OUT/VERSION"
 cp pc/third_party/openvr/OPENVR_LICENSE.txt "$OUT/"
-(cd dist && zip -qr "SteamLinkFullColour-PC-$VERSION.zip" "SteamLinkFullColour-PC-$VERSION")
-echo "built dist/SteamLinkFullColour-PC-$VERSION.zip (headset part: $(basename "$FRAME_PACKAGE"))"
+(cd dist && zip -qr "RuBi-PC-$VERSION.zip" "RuBi-PC-$VERSION")
+echo "built dist/RuBi-PC-$VERSION.zip (headset part: $(basename "$FRAME_PACKAGE"))"

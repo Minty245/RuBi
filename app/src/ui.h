@@ -1,4 +1,4 @@
-// Steam Link Full Colour app - the UI (RmlUi). Desktop window only.
+// RuBi app - the UI (RmlUi). Desktop window only.
 // Based on the Steam Link Pyrowave app (same author, MIT).
 // SPDX-License-Identifier: MIT
 #pragma once
@@ -8,7 +8,7 @@
 
 namespace Rml { class Context; }
 
-namespace slfc {
+namespace rubi {
 
 struct PlatformHooks {
     std::function<void(const std::string &)> open_path;        // open a file or folder in Explorer
@@ -33,4 +33,4 @@ private:
     std::unique_ptr<Impl> d;
 };
 
-} // namespace slfc
+} // namespace rubi
