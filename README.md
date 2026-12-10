@@ -215,6 +215,10 @@ To switch full colour off without uninstalling, choose **Off** in the app, or cr
 
 - **Logs:** PC `%LOCALAPPDATA%\RuBi\logs\rubi.log` (Advanced > Open the driver log in the app);
   headset `/tmp/slp_layer/` ("HEVC FULL COLOUR" lines).
+- **Headset install says "Permission denied (publickey,password)":** type the address exactly as you would in your
+  own `ssh` command (`steamos@` in front is fine). Since 1.0.0 the installer signs in the same way as `ssh` in a normal
+  PowerShell window (your own keys, agent and `~/.ssh/config`) until its own key is set up. If plain `ssh` works but
+  the installer still doesn't, run it from that same window: `.\Install-Frame.ps1 -Frame <what you type after ssh>`.
 - **Scrambled or striped picture:** the headset part is missing, too old (`444f` needs 1.2.0), or full colour is not
   enabled on the headset, or the Frame wasn't rebooted after installing. Choose Off in the app, then install the
   headset part from the Headset page.

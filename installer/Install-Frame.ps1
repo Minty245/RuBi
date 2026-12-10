@@ -47,12 +47,17 @@ $keyDir = Join-Path $data 'ssh'
 $key = Join-Path $keyDir 'id_ed25519'
 $keyName = "rubi@$($env:COMPUTERNAME -replace '[^A-Za-z0-9_.-]', '')"
 $base = @('-o', 'StrictHostKeyChecking=accept-new')
-function Get-SshArgs { if (-not $NoKey -and (Test-Path $key)) { return $base + @('-i', $key, '-o', 'IdentitiesOnly=yes') } return $base }
+# Only once this PC's key is known to work does ssh use it alone (IdentitiesOnly avoids "too many authentication
+# failures" with many keys loaded). Until then ssh signs in exactly as it does in a normal PowerShell window: the
+# user's own keys, agent and ~/.ssh/config, or the password.
+$script:keyOk = $false
+function Get-SshArgs { if ($script:keyOk) { return $base + @('-i', $key, '-o', 'IdentitiesOnly=yes') } return $base }
 function Get-PublicKey { return (Get-Content "$key.pub" | Select-Object -First 1).Trim() }
 function Test-Key($target) {
     if ($NoKey -or -not (Test-Path $key)) { return $false }
-    & ssh.exe @(Get-SshArgs) -o BatchMode=yes -o ConnectTimeout=10 $target true 2>$null
-    return $LASTEXITCODE -eq 0
+    & ssh.exe @base -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 $target true 2>$null
+    $script:keyOk = ($LASTEXITCODE -eq 0)
+    return $script:keyOk
 }
 # Makes the key (once) and adds it to the Frame. Returns $true if the key works afterwards.
 function Initialize-Key($target) {
@@ -99,6 +104,8 @@ try {
         if (-not $Frame) { $Frame = $last }
         if (-not $Frame) { throw 'No address given.' }
     }
+    # "steamos@address" typed as the address (as in a plain ssh command) is fine too
+    if ($Frame -match '^([^@\s]+)@(.+)$') { $User = $Matches[1]; $Frame = $Matches[2] }
     $target = "$User@$Frame"
     $rb = if ($Reboot) { ' --reboot' } elseif ($NoReboot) { ' --no-reboot' } else { '' }
 
@@ -119,7 +126,7 @@ try {
         & ssh.exe @(Get-SshArgs) -t $target "$unkey[ -f ~/.local/lib/slp/uninstall.sh ] && bash ~/.local/lib/slp/uninstall.sh$rb || echo 'The headset part was not installed.'"
         # a reboot ends the SSH session, so ssh may report the dropped connection (255)
         if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 255) { throw "Removing failed (ssh exit code $LASTEXITCODE; see the messages above)." }
-        $s['frame'] = $Frame; $s['version'] = ''; $s['removed'] = '1'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+        $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = ''; $s['removed'] = '1'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
         Save-State $s
         Write-Host 'Headset part removed.' -ForegroundColor Green
         Finish 0
@@ -147,7 +154,7 @@ try {
     Write-Host 'headset part is out. If the picture looks wrong or SteamVR misbehaves after an update, set Colour to Off' -ForegroundColor Yellow
     Write-Host 'in the RuBi app; if that does not fix it, use Remove from the Frame.' -ForegroundColor Yellow
     Write-Host ''
-    if (-not (Initialize-Key $target)) { Write-Host "ssh asks for the Frame password twice: once to copy, once to install." }
+    if (-not (Initialize-Key $target)) { Write-Host "ssh may ask for the Frame password twice: once to copy, once to install." }
     Write-Host "Copying to $target..."
     & scp.exe @(Get-SshArgs) $pkg.FullName "${target}:/tmp/$($pkg.Name)"
     if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Is SSH turned on on the Frame, and is the address right? (see the steps on the Headset page)' }
@@ -157,7 +164,7 @@ try {
     if ($LASTEXITCODE -ne 0 -and -not ($LASTEXITCODE -eq 255 -and -not $NoReboot)) {
         throw "Install on the Frame failed (ssh exit code $LASTEXITCODE; see the messages above)."
     }
-    $s['frame'] = $Frame; $s['version'] = $version; $s['removed'] = '0'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = $version; $s['removed'] = '0'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
     Save-State $s
     Write-Host ''
     Write-Host 'Headset part installed with full colour on.' -ForegroundColor Green
