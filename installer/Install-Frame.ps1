@@ -143,6 +143,10 @@ try {
     Write-Host '    full colour picture after decoding; normal streams pass straight through'
     Write-Host '  - nothing in SteamOS, SteamVR or the system is changed; Remove (or ~/.local/lib/slp/uninstall.sh) undoes it'
     Write-Host ''
+    Write-Host 'Full colour hooks into the SteamVR compositor, so a SteamOS or SteamVR update can break it until a new' -ForegroundColor Yellow
+    Write-Host 'headset part is out. If the picture looks wrong or SteamVR misbehaves after an update, set Colour to Off' -ForegroundColor Yellow
+    Write-Host 'in the RuBi app; if that does not fix it, use Remove from the Frame.' -ForegroundColor Yellow
+    Write-Host ''
     if (-not (Initialize-Key $target)) { Write-Host "ssh asks for the Frame password twice: once to copy, once to install." }
     Write-Host "Copying to $target..."
     & scp.exe @(Get-SshArgs) $pkg.FullName "${target}:/tmp/$($pkg.Name)"

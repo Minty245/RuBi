@@ -22,6 +22,10 @@ Install
 The headset part is Steam Link Pyrowave's Frame package (same author), shipped unchanged. It lives in your home folder
 on the Frame (~/.local/lib/slp and one Vulkan layer file); nothing in SteamOS or SteamVR is changed.
 
+Updates can break it: full colour hooks into the SteamVR compositor on the Frame (and into Steam Link on the PC),
+so a SteamOS, SteamVR or Steam Link update can break it until RuBi catches up. If the picture looks wrong or SteamVR
+misbehaves after an update, set Colour to Off in the app; if that doesn't fix it, Remove from the Frame.
+
 Settings: the app, or %LOCALAPPDATA%\RuBi\settings.txt (settings.example.txt documents every line).
 Logs: PC %LOCALAPPDATA%\RuBi\logs\rubi.log; headset /tmp/slp_layer/ ("HEVC FULL COLOUR" lines).
 Undo: Settings > Apps or Uninstall.cmd; Headset > Remove from the Frame in the app for the headset part.

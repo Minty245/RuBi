@@ -134,4 +134,7 @@ Write-Host ''
 Write-Host 'PC part installed.' -ForegroundColor Green
 Write-Host 'Next: in the RuBi app (Start menu), open Headset and install the headset part on the Frame.'
 Write-Host "Log: $env:LOCALAPPDATA\RuBi\logs\rubi.log"
+Write-Host ''
+Write-Host 'Note: RuBi hooks into Steam Link on this PC and the SteamVR compositor on the Frame, so a Steam, SteamVR or' -ForegroundColor Yellow
+Write-Host 'SteamOS update can break full colour until RuBi is updated. If it does, set Colour to Off in the app.' -ForegroundColor Yellow
 if (-not $NoLaunch) { Start-Process $exe -ArgumentList '--show', 'headset' }

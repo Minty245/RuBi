@@ -5,7 +5,7 @@ Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 - **1.0.0** (unreleased): **renamed RuBi**, easier to set up, and the first version meant for everyone. Installing it
   removes Steam Link Full Colour and moves its settings, headset record and SSH key to `%LOCALAPPDATA%\RuBi`; the
   old `%TEMP%\slfc_off` switch still works. The **RuBi app**
-  (Start menu; based on Steam Link Pyrowave's app, desktop only): colour mode, the tuning and experimental options,
+  (Start menu; based on Steam Link Pyrowave's app, desktop only): colour mode, the fine-tuning and experimental options,
   live status from the driver's log (mode, stream size, RuBi's share of each encode, warnings such as Pyrowave also
   being loaded) and the latency from Steam Link's own timing captures. The **headset part ships in the package**:
   Steam Link Pyrowave's Frame package (the version in `HEADSET_VERSION`, unchanged), installed on the Frame from the
@@ -14,11 +14,13 @@ Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
   (Remove takes it off the Frame again). The installer adds a Start menu shortcut and a Settings > Apps entry. **4:4:4 Foveated (`444f`) is
   now the default** (was 4:2:2); a `mode` line in an existing settings.txt is kept. It needs the headset part 1.2.0 or
   newer (1.0.0 ships 1.2.2, whose full colour rebuild no longer adds to Steam Link's decode time: full colour costs about
-  2 ms instead of 3–5): update the headset from the app's Headset page.
+  2 ms instead of 3–5): update the headset from the app's Headset page. The adaptive quantisation setting is now
+  called **RuBi AQ** (the `adaptive` key is unchanged). The installers and app now say plainly that full colour hooks
+  into the SteamVR compositor, so a SteamOS or SteamVR update can break it until the headset part is updated.
 - **0.5.0** (not released on its own; part of 1.0.0): encoder latency experiments, all off by default. At each stream
   start the log lists Steam Link's own encoder settings (preset, tuning, multi-pass, lookahead, AQ, P interval, VBV).
-  `preset` (P1-P7) and `tuning` (ull / ll / hq) replace Steam Link's from the next stream start, falling back to its
-  own if NVENC refuses; `gpu_priority` (-7..7, live) sets the GPU priority of Steam Link's D3D11 device.
+  `preset` (P1-P7) replaces Steam Link's from the next stream start, falling back to its own if NVENC refuses (a
+  `tuning` setting was tried and dropped before release: Steam Link's ultra-low latency is the right one for VR); `gpu_priority` (-7..7, live) sets the GPU priority of Steam Link's D3D11 device.
 - **0.4.0** (2026-12-04): `mode=444f`: 4:4:4 only in the gaze insets, Steam Link's own 4:2:0 in the wide views; the
   picture 1.5x tall instead of 2x (layout code 4). Needs the Steam Link Pyrowave Frame package 1.2.0 or newer.
   Optional extras, all off by default: `faster_recovery` and `no_slow_reset` (live, in-memory changes to Steam Link's

@@ -79,9 +79,6 @@ const std::pair<const char *, const char *> kText[] = {
     {"mode.444f.label", "4:4:4 Foveated"},
     {"value.auto", "Auto"},
     {"value.steam_links", "Steam Link's"},
-    {"value.tuning_ull", "Ultra low latency"},
-    {"value.tuning_ll", "Low latency"},
-    {"value.tuning_hq", "High quality"},
     {"value.leave", "Leave"},
     {"value.on", "On"},
     {"value.off", "Off"},
@@ -134,7 +131,7 @@ std::string fill(std::string s, std::initializer_list<std::pair<const char *, st
     return s;
 }
 
-enum class Fmt { F2, Int, Signed, Auto0, Preset, Tuning, Prio };
+enum class Fmt { F2, Int, Signed, Auto0, Preset, Prio };
 
 struct RowDef {
     const char *key;
@@ -152,11 +149,11 @@ const RowDef kRows[] = {
     {"colour_qp", "Colour quality offset",
      "Shifts bits between colour and brightness in the packed picture. Positive gives colour fewer bits and brightness "
      "more; negative the other way. 0 is a good start.", false, -10, 20, 1, Fmt::Signed},
-    {"adaptive", "Adaptive quality",
+    {"adaptive", "RuBi AQ",
      "Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail "
      "fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off). Use this or NVENC's "
      "AQ below, not both.", true, 0, 1, 1, Fmt::Int},
-    {"adaptive_strength", "Adaptive strength", "How far adaptive quality moves bits around. 1.0 is the default; try 0.5 to 1.5.",
+    {"adaptive_strength", "Adaptive strength", "How far adaptive quantization moves bits around. 1.0 is the default; try 0.5 to 1.5.",
      false, 0.2f, 3, 0.1f, Fmt::F2},
     {"faster_recovery", "Faster stall recovery",
      "After a hitch, Steam Link's pacing climbs back to full rate about 4x faster. Live; changed in memory, never in "
@@ -170,13 +167,11 @@ const RowDef kRows[] = {
     {"preset", "Encoder preset",
      "NVENC speed/quality preset. Steam Link uses P2; P1 is a little faster, higher numbers are slower and sharper. "
      "Next stream start.", false, 0, 7, 1, Fmt::Preset},
-    {"tuning", "Encoder tuning",
-     "Steam Link already uses ultra-low-latency. Other tunings are slower. Next stream start.", false, 0, 3, 1, Fmt::Tuning},
     {"two_pass", "Two-pass encoding",
      "A quick quarter-size first look at each frame before encoding it: better bit allocation, but more encode "
      "time (measured with colour Off; likely more with the taller full colour picture). Next stream start.", true, 0, 1, 1, Fmt::Int},
-    {"aq", "NVENC adaptive quantisation",
-     "NVENC's own adaptive quality: much slower than Adaptive quality above (measured in a detailed Half-Life: Alyx "
+    {"aq", "NVENC AQ",
+     "NVENC's own adaptive quantization: much slower than RuBi AQ above (measured in a detailed Half-Life: Alyx "
      "scene). Use one or the other. Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq_strength", "NVENC AQ strength", "1 to 15; Auto lets NVENC choose.", false, 0, 15, 1, Fmt::Auto0},
 };
@@ -195,7 +190,6 @@ const CostDef kCosts[] = {
     {"aq_strength", "", ""},
     {"gpu_priority", "unknown", "Latency: not measured yet"},
     {"preset", "unknown", "Latency: not measured yet"},
-    {"tuning", "unknown", "Latency: not measured yet"},
 };
 const CostDef *cost_def(const std::string &key)
 {
@@ -223,7 +217,7 @@ struct CardDef {
     std::vector<const char *> keys;
 };
 const std::vector<CardDef> kCards = {
-    {"quality", "picture", "Quality", "Optional, all off by default. Adaptive quality is the one to try first: it costs almost no time.",
+    {"quality", "picture", "Quality", "Optional, all off by default. RuBi AQ is the one to try first: it costs almost no time.",
      {"adaptive", "two_pass", "aq", "aq_strength"}},
     {"smoothness", "picture", "Smoothness",
      "Optional changes to Steam Link's own pacing, the same ones Steam Link Pyrowave offers, made in memory "
@@ -235,14 +229,14 @@ const std::vector<CardDef> kCards = {
      "Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade "
      "latency for quality. Options marked \"next stream start\" need the stream restarted (reconnect the Frame or "
      "restart SteamVR) before they do anything.",
-     {"gpu_priority", "preset", "tuning"}},
+     {"gpu_priority", "preset"}},
 };
 
 struct ModeDef { int value; const char *id, *label, *desc; bool rec; const char *cost_level, *cost; };
 const ModeDef kModes[] = {
     {-1, "off", "Off",
      "Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched, so "
-     "adaptive quality and GPU priority do nothing either. The pacing switches and encoder options still apply.", false,
+     "RuBi AQ and GPU priority do nothing either. The pacing switches and encoder options still apply.", false,
      "none", "Latency: none (stock Steam Link)"},
     {1, "422", "4:2:2",
      "Twice the colour detail of a normal stream, everywhere.", false, "mild", "Latency: mild, about +2.7 ms over Off"},
@@ -276,9 +270,6 @@ std::string format_value(Fmt f, double v)
     case Fmt::Signed: return v == 0 ? std::string("0") : fmt("%+.0f", v);
     case Fmt::Auto0: return v <= 0 ? TK("value.auto") : fmt("%.0f", v);
     case Fmt::Preset: return v <= 0 ? TK("value.steam_links") : fmt("P%.0f", v);
-    case Fmt::Tuning:
-        return v >= 2.5 ? TK("value.tuning_ull") : v >= 1.5 ? TK("value.tuning_ll")
-             : v >= 0.5 ? TK("value.tuning_hq") : TK("value.steam_links");
     case Fmt::Prio: return v == 0 ? TK("value.leave") : fmt("%+.0f", v);
     }
     return fmt("%g", v);

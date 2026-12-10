@@ -12,7 +12,7 @@ namespace rubi {
 // %LOCALAPPDATA%\RuBi\ on Windows (created if missing); $RUBI_DATA_DIR or ./data/ elsewhere.
 std::filesystem::path data_dir();
 
-// settings.txt as numbers. Text values map to numbers: mode off=-1 422=1 444=3 444f=4; tuning 0 hq=1 ll=2 ull=3.
+// settings.txt as numbers. Text values map to numbers: mode off=-1 422=1 444=3 444f=4.
 class Settings {
 public:
     explicit Settings(std::filesystem::path dir);

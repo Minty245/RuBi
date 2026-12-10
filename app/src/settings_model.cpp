@@ -38,7 +38,6 @@ const Def kDefaults[] = {
     {"faster_recovery", 0, "Steam Link's pacing recovers 4x faster after a hitch (live, in memory)"},
     {"no_slow_reset", 0, "no encoder reset when a frame takes over 10 ms to hand over (live, in memory)"},
     {"preset", 0, "NVENC preset 1..7 instead of Steam Link's own (P2); 0 = Steam Link's (next stream start)"},
-    {"tuning", 0, "ull | ll | hq instead of Steam Link's own; 0 = Steam Link's (next stream start)"},
     {"gpu_priority", 0, "GPU priority of Steam Link's video work, -7..7; 0 = leave it (live)"},
 };
 
@@ -86,12 +85,6 @@ double parse_value(const std::string &k, const std::string &v)
         if (!strncmp(v.c_str(), "off", 3)) return -1;
         return 1;
     }
-    if (k == "tuning") {
-        if (!strncmp(v.c_str(), "ull", 3)) return 3;
-        if (!strncmp(v.c_str(), "ll", 2)) return 2;
-        if (!strncmp(v.c_str(), "hq", 2)) return 1;
-        return 0;
-    }
     if (k == "preset") {
         int n = atoi(v.c_str() + (v[0] == 'p' || v[0] == 'P'));
         return n >= 1 && n <= 7 ? n : 0;
@@ -102,7 +95,6 @@ double parse_value(const std::string &k, const std::string &v)
 std::string value_text(const std::string &k, double v)
 {
     if (k == "mode") return v >= 3.5 ? "444f" : v >= 2.5 ? "444" : v < 0 ? "off" : "422";
-    if (k == "tuning") return v >= 2.5 ? "ull" : v >= 1.5 ? "ll" : v >= 0.5 ? "hq" : "0";
     char b[32];
     if (std::fabs(v - std::round(v)) < 1e-6) snprintf(b, sizeof(b), "%.0f", v);
     else snprintf(b, sizeof(b), "%.2f", v);

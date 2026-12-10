@@ -113,7 +113,7 @@ static double now_ms()
 //   adaptive=0                0.4.0: RuBi's own adaptive quantisation (detail-based QP offsets in the QP map), live
 //   adaptive_strength=1.0     0.4.0: its strength (0.2-3; x264-like scale: 1.0 = about 1 QP per 2x detail)
 //   preset=0                  0.5.0: NVENC preset 1-7 instead of Steam Link's (P2); 0 = Steam Link's. Next stream
-//   tuning=0                  0.5.0: ull / ll / hq instead of Steam Link's tuning; 0 = Steam Link's. Next stream
+//   (tuning=                  0.5.0 only; removed in 1.0.0, ignored: Steam Link's ultra-low latency is the right one)
 //   gpu_priority=0            0.5.0: GPU thread priority of Steam Link's D3D11 device, -7..7; 0 = leave it. Live
 //   aq=0, aq_strength=0       0.4.0: NVENC spatial adaptive quantisation, strength 1-15 (0 = NVENC's auto), next stream
 // ---------------------------------------------------------------------------------------------------------------
@@ -129,7 +129,7 @@ struct Settings {
 	int mode = kMode444f; int luma_adjust = 1; int colour_qp = 0;   // 1.0.0: 444f by default (was 422)
 	int faster_recovery = 0, no_slow_reset = 0, two_pass = 0, aq = 0, aq_strength = 0;
 	int adaptive = 0; float adaptive_strength = 1.0f;
-	int preset = 0, tuning = 0, gpu_priority = 0;
+	int preset = 0, gpu_priority = 0;
 };
 static Settings g_set;
 
@@ -171,7 +171,6 @@ static void settings_poll()
 			else if (!strcmp(k, "no_slow_reset")) s.no_slow_reset = atoi(v) != 0;
 			else if (!strcmp(k, "adaptive")) s.adaptive = atoi(v) != 0;
 			else if (!strcmp(k, "preset")) { int n = atoi(v + (v[0] == 'p' || v[0] == 'P')); s.preset = n >= 1 && n <= 7 ? n : 0; }
-			else if (!strcmp(k, "tuning")) s.tuning = !strncmp(v, "ull", 3) ? 3 : !strncmp(v, "ll", 2) ? 2 : !strncmp(v, "hq", 2) ? 1 : 0;
 			else if (!strcmp(k, "gpu_priority")) s.gpu_priority = std::max(-7, std::min(7, atoi(v)));
 			else if (!strcmp(k, "adaptive_strength")) s.adaptive_strength = std::max(0.2f, std::min(3.0f, (float)atof(v)));
 			else if (!strcmp(k, "two_pass")) s.two_pass = atoi(v) != 0;
@@ -185,12 +184,11 @@ static void settings_poll()
 	         s.mode < 0 ? "off (stock 4:2:0)" : mode_name(s.mode), s.luma_adjust ? "on" : "off",
 	         s.colour_qp);
 	if (s.adaptive) rubi_log("[RuBi]   RuBi adaptive quantisation on, strength %.2f", s.adaptive_strength);
-	if (s.preset || s.tuning || s.gpu_priority) {
+	if (s.preset || s.gpu_priority) {
 		char pr[16], gp[16];
 		snprintf(pr, sizeof(pr), s.preset ? "P%d" : "Steam Link's", s.preset);
 		snprintf(gp, sizeof(gp), s.gpu_priority ? "%+d" : "unchanged", s.gpu_priority);
-		rubi_log("[RuBi]   NVENC preset %s, tuning %s (both from the next stream), GPU priority %s", pr,
-		         s.tuning == 3 ? "ultra-low latency" : s.tuning == 2 ? "low latency" : s.tuning == 1 ? "high quality" : "Steam Link's", gp);
+		rubi_log("[RuBi]   NVENC preset %s (from the next stream), GPU priority %s", pr, gp);
 	}
 	if (s.faster_recovery || s.no_slow_reset || s.two_pass || s.aq)
 		rubi_log("[RuBi]   faster recovery %s, no slow reset %s, two-pass %s, spatial AQ %s (strength %d; two-pass and AQ from the next stream)",
@@ -966,8 +964,8 @@ static void log_reconf(const char *tag, const NV_ENC_RECONFIGURE_PARAMS *p)
 
 // 0.4.0: NVENC two-pass and spatial AQ (settings two_pass, aq, aq_strength), HEVC streams only. Latched when a
 // stream starts (NVENC may refuse a rate-control change mid-stream) and put on every config of that stream.
-// 0.5.0: also the preset and tuning (settings preset, tuning), the same way.
-static struct { bool on; int two_pass, aq, aq_strength, preset, tuning; } g_rc;
+// 0.5.0: also the preset (setting preset), the same way.
+static struct { bool on; int two_pass, aq, aq_strength, preset; } g_rc;
 static const GUID *preset_guid(int n)
 {
 	static const GUID *g[8] = {nullptr, &NV_ENC_PRESET_P1_GUID, &NV_ENC_PRESET_P2_GUID, &NV_ENC_PRESET_P3_GUID, &NV_ENC_PRESET_P4_GUID,
@@ -1002,7 +1000,6 @@ static bool rc_apply(NV_ENC_INITIALIZE_PARAMS &ip, NV_ENC_CONFIG &store)
 		changed = true;
 	}
 	if (g_rc.preset) { ip.presetGUID = *preset_guid(g_rc.preset); changed = true; }
-	if (g_rc.tuning) { ip.tuningInfo = (NV_ENC_TUNING_INFO)g_rc.tuning; changed = true; }
 	return changed;
 }
 
@@ -1419,9 +1416,9 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 	g_cfg_encoder = nullptr;
 	g_applied_mode = -1;
 	if (ip && ip->version == NV_ENC_INITIALIZE_PARAMS_VER) log_encoder_settings(*ip);
-	// 0.4.0: two-pass / spatial AQ for this stream; 0.5.0: preset, tuning
-	g_rc = {g_active.load() && (g_set.two_pass || g_set.aq || g_set.preset || g_set.tuning), g_set.two_pass, g_set.aq,
-	        g_set.aq_strength, g_set.preset, g_set.tuning};
+	// 0.4.0: two-pass / spatial AQ for this stream; 0.5.0: preset
+	g_rc = {g_active.load() && (g_set.two_pass || g_set.aq || g_set.preset), g_set.two_pass, g_set.aq,
+	        g_set.aq_strength, g_set.preset};
 	if (g_rc.on && ip && ip->version == NV_ENC_INITIALIZE_PARAMS_VER) {
 		static NV_ENC_CONFIG cfg;
 		NV_ENC_INITIALIZE_PARAMS q = *ip;
@@ -1435,7 +1432,7 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 					rubi_log("[RuBi]   two-pass / AQ: Steam Link gave no encoder config to change - left stock");
 				return r;
 			}
-			rubi_log("[RuBi] NVENC refused our preset / tuning / two-pass / AQ (%d: %s): Steam Link's own settings for this stream",
+			rubi_log("[RuBi] NVENC refused our preset / two-pass / AQ (%d: %s): Steam Link's own settings for this stream",
 			         r, g_lasterr ? g_lasterr(encoder) : "?");
 		}
 		g_rc.on = false;

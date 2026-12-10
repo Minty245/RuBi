@@ -20,7 +20,7 @@ no_slow_reset=0
 # two_pass: 1 = NVENC two-pass rate control (quarter-resolution first pass). Better bit allocation, but adds encode time
 #   (more with the taller full colour picture). Applies from the next stream start.
 two_pass=0
-# adaptive: 1 = RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits, busy detailed
+# adaptive: 1 = RuBi AQ, RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits, busy detailed
 #   areas fewer, like NVENC's aq but measured on the GPU in a fraction of a millisecond, so it adds no encode time.
 #   Works with Steam Link's foveation (the periphery stays cheap). Live. Use it instead of aq=1, not together.
 adaptive=0
@@ -31,8 +31,6 @@ adaptive_strength=1.0
 # preset: 1-7 = NVENC preset P1 (fastest) to P7 (best quality) instead of Steam Link's own (P2); 0 = Steam Link's.
 #   Applies from the next stream start.
 preset=0
-# tuning: ull (ultra-low latency), ll (low latency) or hq instead of Steam Link's own; 0 = Steam Link's. Next stream.
-tuning=0
 # gpu_priority: -7..7, the GPU priority of Steam Link's video work, so it doesn't wait behind the game when the GPU is
 #   busy; 0 = leave it. Live. Windows may refuse values above 0; the log says so.
 gpu_priority=0

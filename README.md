@@ -22,12 +22,12 @@ PC; the app shows the same rating next to each setting)
 | Colour **4:4:4 Foveated** (default) | about +2 ms | Mild |
 | Colour **4:4:4** | about +2 ms | Mild |
 | Colour **4:2:2** | about +2.7 ms | Mild |
-| Adaptive quality | about +0.1 ms | Low |
+| RuBi AQ | about +0.1 ms | Low |
 | Colour quality offset, luma adjustment | none on their own (part of the colour modes above) | None |
 | Faster stall recovery, no reset on a slow frame | none: they change how Steam Link recovers from hitches | None |
 | Two-pass encoding | +0.7 ms of encoding with colour Off, more with full colour | Mild |
 | NVENC AQ | about +5.5 ms in a detailed scene | **High** |
-| GPU priority, encoder preset, encoder tuning | not measured yet | ? |
+| GPU priority, encoder preset | not measured yet | ? |
 
 Ratings: Low = under 1 ms, Mild = 1 to 3 ms, High = more than 3 ms. Full colour also costs about 1.4 W of headset
 battery (Off costs nothing). Details and how to check your own setup are below.
@@ -42,12 +42,12 @@ battery (Off costs nothing). Details and how to check your own setup are below.
 - Steam Link's foveation applied to the colour too (the bits still go where you look).
 - A 64x64 tiled 4:4:4 layout, so each area's colour is coded at that area's own quality.
 - A desktop app (new in 1.0.0) for the settings, the live status and installing the headset part.
-- Optional, all off by default: RuBi's own adaptive quantisation (cleaner flat areas for about 0.1 ms), NVENC
-  two-pass and AQ, encoder preset/tuning/GPU-priority experiments, and two in-memory Steam Link pacing switches
+- Optional, all off by default: RuBi AQ, its own adaptive quantisation (cleaner flat areas for about 0.1 ms), NVENC
+  two-pass and AQ, encoder preset/GPU-priority experiments, and two in-memory Steam Link pacing switches
   (faster recovery after a hitch, no encoder reset on a slow frame).
 
 **Costs** (Steam Link's debug graph and the Frame's battery reading; VRChat, Steam Frame at 144 Hz, 832 wide, 10-bit,
-one PC; luma adjustment, adaptive quality and both pacing switches on, encoder settings stock)
+one PC; luma adjustment, RuBi AQ and both pacing switches on, encoder settings stock)
 
 | | Off | 4:2:2 | 4:4:4 Foveated | 4:4:4 |
 |---|---|---|---|---|
@@ -109,7 +109,12 @@ then reboot.
 What it changes on the Frame: it adds `~/.local/lib/slp` and one Vulkan layer file
 (`~/.local/share/vulkan/implicit_layer.d/slp_layer.json`), both in your home folder. With full colour on, Steam Link
 and the SteamVR compositor load that layer; it rebuilds the packed picture after decoding, and normal streams pass
-straight through. Nothing in SteamOS, SteamVR or the system is changed. **Remove from the Frame** in the app (or
+straight through.
+
+> **Full colour hooks into the SteamVR compositor on the Frame, so a SteamOS or SteamVR update can break it** until a
+> new headset part is out. If the picture looks wrong or SteamVR misbehaves after an update, set Colour to **Off** in
+> the app; if that doesn't fix it, use **Remove from the Frame**. The same goes for Steam Link updates on the PC side:
+> RuBi hooks Steam Link's encoder, and the log says if it can't. Nothing in SteamOS, SteamVR or the system is changed. **Remove from the Frame** in the app (or
 `~/.local/lib/slp/uninstall.sh`) takes it out again, along with this PC's sign-in key. If you also use Steam Link
 Pyrowave, that removes its headset part too, since it is the same one.
 
@@ -137,7 +142,7 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 
 ### Optional: picture quality (all off by default; app: Stream > Quality)
 
-- `adaptive`: `1` turns on RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
+- `adaptive`: `1` turns on RuBi AQ, RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
   busy, detailed areas fewer, where the errors are hidden. It does the job of NVENC's `aq` in a small GPU pass instead
   of inside NVENC (about 0.1 ms per frame, no extra encode time), and it keeps Steam Link's foveation (the periphery
   stays cheap). `adaptive_strength` is `0.2`–`3` (default `1.0`). Switches live, with a full colour mode on (with
@@ -157,12 +162,10 @@ At each stream start, `rubi.log` lists Steam Link's own encoder settings (`Steam
 
 - `preset`: `1`–`7` uses NVENC preset P1 (fastest) to P7 (best quality) instead of Steam Link's own (P2); `0` =
   Steam Link's. Applies from the next stream start.
-- `tuning`: `ull` (ultra-low latency), `ll` (low latency) or `hq` instead of Steam Link's own; `0` = Steam Link's.
-  Applies from the next stream start.
 - `gpu_priority`: `-7`–`7`, the GPU priority of Steam Link's video work (its colour conversion and copies, and RuBi's
   packing), so it doesn't wait behind the game when the GPU is busy; `0` = leave it. Switches live. Windows may
   refuse values above 0; the log says so. Like `adaptive`, it only acts with a full colour mode on.
-- If NVENC refuses a preset or tuning, that stream runs with Steam Link's own settings (logged).
+- If NVENC refuses a preset, that stream runs with Steam Link's own settings (logged).
 
 ### Optional: Steam Link pacing (all off by default; app: Stream > Smoothness)
 

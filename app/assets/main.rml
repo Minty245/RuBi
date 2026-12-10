@@ -157,6 +157,9 @@
 					<div class="body">
 						<p class="strong">{{headset_line}}</p>
 						<p>{{headset_sub}}</p>
+						<div class="warn" style="margin: 10dp 0dp 4dp 0dp;" t="rml.headset.updates">Full colour hooks into the SteamVR compositor on the
+							Frame, so a SteamOS or SteamVR update can break it until a new headset part is out. If the picture looks wrong or
+							SteamVR misbehaves after an update, set Colour to Off; if that doesn't fix it, use Remove from the Frame.</div>
 						<div class="row" style="margin-top: 6dp;">
 							<div class="btn primary" data-if="can_install" data-event-click="action('install')" t="rml.headset.install_button">Install or update on the Frame</div>
 							<div class="btn" data-event-click="action('uninstall')" t="rml.headset.remove_button">Remove from the Frame</div>
