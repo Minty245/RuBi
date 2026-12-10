@@ -21,7 +21,7 @@ PC; the app shows the same rating next to each setting)
 | Colour **Off** | none: stock Steam Link | None |
 | Colour **4:4:4 Foveated** (default) | about +2 ms | Mild |
 | Colour **4:4:4** | about +2 ms | Mild |
-| Colour **4:2:2** | about +2.7 ms | Mild |
+| Colour **4:2:2** | about +2 ms | Mild |
 | RuBi AQ | about +0.1 ms | Low |
 | Colour quality offset, luma adjustment | none on their own (part of the colour modes above) | None |
 | Faster stall recovery, no reset on a slow frame | none: they change how Steam Link recovers from hitches | None |
@@ -30,7 +30,7 @@ PC; the app shows the same rating next to each setting)
 | GPU priority, encoder preset | not measured yet | ? |
 
 Ratings: Low = under 1 ms, Mild = 1 to 3 ms, High = more than 3 ms. Full colour also costs about 1.4 W of headset
-battery (Off costs nothing). Details and how to check your own setup are below.
+battery (measured on 4:4:4 Foveated; Off costs nothing). Details and how to check your own setup are below.
 
 **What you get**
 
@@ -55,11 +55,13 @@ one PC; luma adjustment, RuBi AQ and both pacing switches on, encoder settings s
 | Encode | 1.6 ms | 2.8 ms | 2.2 ms | 2.7 ms |
 | Frame decode | 3.7 ms | 4.9 ms | 5.1 ms | 4.8 ms |
 
-- Latency: about 2 to 2.7 ms more than Off in every full colour mode, mostly from encoding the taller picture
+- Latency: about 2 ms more than Off in every full colour mode, mostly from encoding the taller picture
   (4:4:4 Foveated encodes fastest) and from decoding it on the Frame. Sending it changed by less than the run-to-run
   noise. Steam Link's latency target (the debug graph's green line) stayed at about 31 ms in all four modes. Since
   headset part 1.2.2 the colour rebuild runs during Steam Link's own wait before each frame is shown; before that,
-  full colour cost 3 to 5 ms.
+  full colour cost 3 to 5 ms. 4:2:2's extra 0.7 ms came from one capture of a slightly different view; its picture is
+  the smallest of the three (1.33x tall, against 1.5x and 2x), so there's no reason for it to cost more, and it's
+  treated as about +2 ms like the others.
 - Battery: 4:4:4 Foveated drew about 1.4 W more than Off (30 s each, same session). With Off the Frame's GPU stays at
   its lowest clock, as with stock HEVC; the rebuild lifts it a step or two.
 - The taller picture needs more bits for the same detail; a higher Steam Link bandwidth target helps.

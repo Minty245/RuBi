@@ -18,13 +18,13 @@ mode.off.description = Steam Link's normal 4:2:0 picture. RuBi AQ and GPU Priori
 mode.off.latency = Latency: none (stock Steam Link)
 mode.422.label = 4:2:2
 mode.422.description = Twice the colour detail of a normal stream, everywhere. RuBi AQ and GPU Priority can be used.
-mode.422.latency = Latency: mild, about +2 ms over Off. +~1.4W battery usage.
+mode.422.latency = Latency: mild, about +2 ms over Off. +~1.4W battery usage (measured on 4:4:4 Foveated)
 mode.444f.label = 4:4:4 Foveated
 mode.444f.description = Highly Recommended, 4:4:4 only in the foveated area. Less bandwidth needed for the same effect. Streams up to 1344 wide; any higher falls back to 4:2:2.
 mode.444f.latency = Latency: mild, about +2 ms over Off. +~1.4W battery usage
 mode.444.label = 4:4:4
 mode.444.description = Full colour detail everywhere, for the most bitrate and headset work. Streams up to 1024 wide; any higher falls back to 4:2:2.
-mode.444.latency = Latency: mild, about +2 ms over Off. +~1.4W battery usage
+mode.444.latency = Latency: mild, about +2 ms over Off. +~1.4W battery usage (measured on 4:4:4 Foveated)
 
 # ---- Cards (titles and the line under them)
 card.quality.title = Quality
