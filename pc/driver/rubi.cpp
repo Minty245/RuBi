@@ -114,6 +114,8 @@ static double now_ms()
 //   adaptive_strength=1.0     0.4.0: its strength (0.2-3; x264-like scale: 1.0 = about 1 QP per 2x detail)
 //   preset=0                  0.5.0: NVENC preset 1-7 instead of Steam Link's (P2); 0 = Steam Link's. Next stream
 //   (tuning=                  0.5.0 only; removed in 1.0.0, ignored: Steam Link's ultra-low latency is the right one)
+//   multiplier=1.0            1.0.0: Steam Link's bitrate x this (0.5-1.5), live; above 1.0 a lost frame trims the
+//                             excess for a moment (as Steam Link Pyrowave's safety brake). No file patch needed
 //   gpu_priority=0            0.5.0: GPU thread priority of Steam Link's D3D11 device, -7..7; 0 = leave it. Live
 //   aq=0, aq_strength=0       0.4.0: NVENC spatial adaptive quantisation, strength 1-15 (0 = NVENC's auto), next stream
 // ---------------------------------------------------------------------------------------------------------------
@@ -130,6 +132,7 @@ struct Settings {
 	int faster_recovery = 0, no_slow_reset = 0, two_pass = 0, aq = 0, aq_strength = 0;
 	int adaptive = 0; float adaptive_strength = 1.0f;
 	int preset = 0, gpu_priority = 0;
+	float multiplier = 1.0f;   // 1.0.0
 };
 static Settings g_set;
 
@@ -176,6 +179,7 @@ static void settings_poll()
 			else if (!strcmp(k, "two_pass")) s.two_pass = atoi(v) != 0;
 			else if (!strcmp(k, "aq")) s.aq = atoi(v) != 0;
 			else if (!strcmp(k, "aq_strength")) s.aq_strength = std::max(0, std::min(15, atoi(v)));
+			else if (!strcmp(k, "multiplier")) { float m = (float)atof(v); s.multiplier = m > 0 ? std::max(0.5f, std::min(1.5f, m)) : 1.0f; }
 		}
 		if (f) fclose(f);
 	}
@@ -184,6 +188,7 @@ static void settings_poll()
 	         s.mode < 0 ? "off (stock 4:2:0)" : mode_name(s.mode), s.luma_adjust ? "on" : "off",
 	         s.colour_qp);
 	if (s.adaptive) rubi_log("[RuBi]   RuBi adaptive quantisation on, strength %.2f", s.adaptive_strength);
+	if (s.multiplier != 1.0f) rubi_log("[RuBi]   bitrate multiplier %.2fx (live)", s.multiplier);
 	if (s.preset || s.gpu_priority) {
 		char pr[16], gp[16];
 		snprintf(pr, sizeof(pr), s.preset ? "P%d" : "Steam Link's", s.preset);
@@ -1016,18 +1021,92 @@ static void log_encoder_settings(const NV_ENC_INITIALIZE_PARAMS &ip)
 		         c->rcParams.lookaheadDepth, c->rcParams.enableAQ, c->rcParams.enableTemporalAQ, c->rcParams.aqStrength,
 		         c->frameIntervalP, c->gopLength, c->rcParams.vbvBufferSize, c->rcParams.zeroReorderDelay);
 }
+// 1.0.0: bitrate multiplier. Steam Link sets its bitrate with a reconfigure on nearly every frame; each one goes to
+// NVENC with the average / max bitrate and VBV size x the multiplier (the VBV too, so one frame may grow as much as
+// the average). Steam Link's own target already carries its loss back-off, so this follows it down. Above 1.0, a
+// keyframe request or encoder reset from Steam Link (a lost frame) trims half the excess, holds 100 ms and recovers
+// over 300 ms, at most once per 500 ms; it never goes below 1.0x (as Steam Link Pyrowave's safety brake). Pacing and
+// error correction still follow Steam Link's link target, so above 1.0 the headroom for them shrinks.
+static struct { double eff = 1.0, last_ms = 0, brake_until = 0, last_brake = 0, logged = -1e9; uint64_t brakes = 0;
+                void *refused = nullptr; double base_bps = 0, sent_bps = 0; } g_mul;
+static double mul_now()
+{
+	const double m = g_set.multiplier, now = now_ms();
+	double dt = g_mul.last_ms > 0 ? std::min(1000.0, now - g_mul.last_ms) : 0;
+	g_mul.last_ms = now;
+	if (m <= 1.0 || g_mul.eff > m) g_mul.eff = m;
+	else if (now >= g_mul.brake_until && g_mul.eff < m) g_mul.eff = std::min(m, g_mul.eff + (m - 1.0) * dt / 300.0);
+	return g_mul.eff;
+}
+static void mul_brake(const char *why)
+{
+	const double m = g_set.multiplier, now = now_ms();
+	if (m <= 1.0 || g_mul.eff <= 1.0 || now - g_mul.last_brake < 500) return;
+	g_mul.last_brake = now;
+	g_mul.brake_until = now + 100;
+	const double before = g_mul.eff;
+	g_mul.eff = 1.0 + (before - 1.0) * 0.5;
+	if (++g_mul.brakes <= 20 || g_mul.brakes % 50 == 0)
+		rubi_log("[RuBi] bitrate brake #%llu (%s): %.2fx -> %.2fx", (unsigned long long)g_mul.brakes, why, before, g_mul.eff);
+}
+static uint32_t mul_u32(uint32_t v, double m)
+{
+	return v ? (uint32_t)std::min(4000000000.0, std::max(1.0, std::round(v * m))) : 0;
+}
+static NVENCSTATUS reconf_mul(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
+{
+	if (!p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER || !p->reInitEncodeParams.encodeConfig) return g_reconf(encoder, p);
+	const double m = mul_now();
+	if (m == 1.0 || g_mul.refused == encoder) return g_reconf(encoder, p);
+	static NV_ENC_CONFIG cfg;
+	NV_ENC_RECONFIGURE_PARAMS q = *p;
+	cfg = *p->reInitEncodeParams.encodeConfig;
+	NV_ENC_RC_PARAMS &rc = cfg.rcParams;
+	const uint32_t base = rc.averageBitRate;
+	rc.averageBitRate = mul_u32(rc.averageBitRate, m);
+	rc.maxBitRate = mul_u32(rc.maxBitRate, m);
+	rc.vbvBufferSize = mul_u32(rc.vbvBufferSize, m);
+	rc.vbvInitialDelay = mul_u32(rc.vbvInitialDelay, m);
+	q.reInitEncodeParams.encodeConfig = &cfg;
+	NVENCSTATUS r = g_reconf(encoder, &q);
+	if (r == NV_ENC_SUCCESS) {
+		g_mul.base_bps = g_mul.base_bps * 0.95 + base * 0.05;   // ~20-frame averages, for the log
+		g_mul.sent_bps = g_mul.sent_bps * 0.95 + rc.averageBitRate * 0.05;
+		const double now = now_ms();
+		if (now - g_mul.logged > 10000.0) {
+			g_mul.logged = now;
+			rubi_log("[RuBi] bitrate %.2fx (set %.2fx): Steam Link %.0f Mbps -> %.0f Mbps, %llu brakes so far", m,
+			         g_set.multiplier, g_mul.base_bps / 1e6, g_mul.sent_bps / 1e6, (unsigned long long)g_mul.brakes);
+		}
+		return r;
+	}
+	// refused: once more with Steam Link's own bitrate. Only if that works was it the multiplier (the reconfigure
+	// can fail for other reasons, which the callers handle).
+	const char *e = g_lasterr ? g_lasterr(encoder) : "?";
+	char err[160];
+	snprintf(err, sizeof(err), "%s", e ? e : "?");
+	NVENCSTATUS r2 = g_reconf(encoder, p);
+	if (r2 == NV_ENC_SUCCESS) {
+		g_mul.refused = encoder;
+		rubi_log("[RuBi] NVENC refused the bitrate x%.2f (%d: %s): Steam Link's own bitrate for this stream", m, r, err);
+	}
+	return r2;
+}
+
 // a reconfigure that would otherwise go to Steam Link's encoder as it is: same, plus two-pass / AQ when latched
 static NVENCSTATUS reconf_rc(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
 {
 	static NV_ENC_CONFIG cfg;
-	if (!g_rc.on || !p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER) return g_reconf(encoder, p);
+	if (!g_rc.on || !p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER) return reconf_mul(encoder, p);
 	NV_ENC_RECONFIGURE_PARAMS q = *p;
-	if (!rc_apply(q.reInitEncodeParams, cfg)) return g_reconf(encoder, p);
-	return g_reconf(encoder, &q);
+	if (!rc_apply(q.reInitEncodeParams, cfg)) return reconf_mul(encoder, p);
+	return reconf_mul(encoder, &q);
 }
 
 static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
 {
+	if (p && p->version == NV_ENC_RECONFIGURE_PARAMS_VER && (p->resetEncoder || p->forceIDR))
+		mul_brake(p->resetEncoder ? "Steam Link reset the encoder" : "Steam Link asked for a keyframe");
 	if (!g_active.load() || g.failed || !p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER)
 		return reconf_rc(encoder, p);
 	settings_poll();
@@ -1086,14 +1165,14 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	if (g_cfg_encoder == encoder && (g_applied_mode != mode || g_cfg_ph != ph)) { q.resetEncoder = 1; q.forceIDR = 1; }
 	const bool was_packed = g_cfg_encoder == encoder && g_applied_mode >= 0;
 	log_reconf("vrlink reconfigure", p);
-	NVENCSTATUS r = g_reconf(encoder, &q);
+	NVENCSTATUS r = reconf_mul(encoder, &q);
 	if (r != NV_ENC_SUCCESS && !(q.resetEncoder && q.forceIDR)) {
 		// 0.2.3: once more as a fresh sequence (reset + keyframe) before giving up on the packed picture
 		const char *e1 = g_lasterr ? g_lasterr(encoder) : "?";
 		rubi_log("[RuBi] packed reconfigure %ux%u refused (%d: %s); trying again with an encoder reset", ip.encodeWidth, ph, r, e1);
 		log_device_state("reconfigure refused");
 		q.resetEncoder = 1; q.forceIDR = 1;
-		r = g_reconf(encoder, &q);
+		r = reconf_mul(encoder, &q);
 		if (r == NV_ENC_SUCCESS) rubi_log("[RuBi] packed reconfigure %ux%u: ok after the reset", ip.encodeWidth, ph);
 	}
 	if (r == NV_ENC_SUCCESS) {
@@ -1228,6 +1307,8 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 {
 	// 0.4.0: Steam Link pacing patches, switched live (runs on Steam Link's encode thread, which runs the patched code)
 	settings_poll();
+	if (p && p->version == NV_ENC_PIC_PARAMS_VER && (p->encodePicFlags & (NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_FORCEINTRA)))
+		mul_brake("Steam Link asked for a keyframe");
 	vrl_patch::set(vrl_patch::kFasterRecovery, g_set.faster_recovery != 0, rubi_log);
 	vrl_patch::set(vrl_patch::kNoSlowReset, g_set.no_slow_reset != 0, rubi_log);
 	// The atlas watch is normally set up when vrlink creates its device; if that happened before this driver was
@@ -1302,7 +1383,7 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 		if (g_vr_saved) {
 			NV_ENC_RECONFIGURE_PARAMS b = g_vr_reconf;
 			b.resetEncoder = 1; b.forceIDR = 1;
-			rr = g_reconf(encoder, &b);
+			rr = reconf_mul(encoder, &b);
 		}
 		if (g_fail++ < 5)
 			rubi_log("[RuBi] could not build the packed picture (texture %s, %s); back to Steam Link's own picture (%s), "
@@ -1347,7 +1428,7 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 		if (g_vr_saved) {
 			NV_ENC_RECONFIGURE_PARAMS b = g_vr_reconf;
 			b.resetEncoder = 1; b.forceIDR = 1;
-			rr = g_reconf(encoder, &b);
+			rr = reconf_mul(encoder, &b);
 		}
 		g_cfg_encoder = nullptr;
 		g_applied_mode = -1;
@@ -1447,6 +1528,7 @@ static NVENCSTATUS NVENCAPI hook_Destroy(void *encoder)
 		rubi_log("[RuBi] encoder destroyed: our pictures released");
 	}
 	if (g_cfg_encoder == encoder) g_cfg_encoder = nullptr;
+	if (g_mul.refused == encoder) g_mul.refused = nullptr;
 	{
 		std::lock_guard<std::mutex> lk(g_mx);
 		g_vrtex.clear();

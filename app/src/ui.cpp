@@ -131,7 +131,7 @@ std::string fill(std::string s, std::initializer_list<std::pair<const char *, st
     return s;
 }
 
-enum class Fmt { F2, Int, Signed, Auto0, Preset, Prio };
+enum class Fmt { F2, Int, Signed, Auto0, Preset, Prio, Mul };
 
 struct RowDef {
     const char *key;
@@ -149,6 +149,8 @@ const RowDef kRows[] = {
     {"colour_qp", "Colour quality offset",
      "Shifts bits between colour and brightness in the packed picture. Positive gives colour fewer bits and brightness "
      "more; negative the other way. 0 is a good start.", false, -10, 20, 1, Fmt::Signed},
+    {"multiplier", "Bitrate multiplier",
+     "Multiplies Steam Link's own bitrate, with no file patches (the dongle's limit included). It follows Steam Link's target up and down, and after a lost frame it trims back towards 1.0x for a moment. Above 1.0 leaves less room for Steam Link's error correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Live.", false, 0.5f, 1.5f, 0.05f, Fmt::Mul},
     {"adaptive", "RuBi AQ",
      "Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail "
      "fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off). Use this or NVENC's "
@@ -181,6 +183,7 @@ struct CostDef { const char *key, *level, *text; };
 const CostDef kCosts[] = {
     {"luma_adjust", "none", "Latency: none on its own"},
     {"colour_qp", "none", "Latency: none"},
+    {"multiplier", "unknown", "Latency: not measured yet; above 1.0 can cause retransmits"},
     {"adaptive", "low", "Latency: low, about +0.1 ms"},
     {"adaptive_strength", "none", "Latency: none on its own"},
     {"faster_recovery", "none", "Latency: none"},
@@ -218,7 +221,7 @@ struct CardDef {
 };
 const std::vector<CardDef> kCards = {
     {"quality", "picture", "Quality", "Optional, all off by default. RuBi AQ is the one to try first: it costs almost no time.",
-     {"adaptive", "two_pass", "aq", "aq_strength"}},
+     {"multiplier", "adaptive", "two_pass", "aq", "aq_strength"}},
     {"smoothness", "picture", "Smoothness",
      "Optional changes to Steam Link's own pacing, the same ones Steam Link Pyrowave offers, made in memory "
      "while Steam Link runs. If another tool already changes Steam Link's pacing, set these in one place only.",
@@ -271,6 +274,7 @@ std::string format_value(Fmt f, double v)
     case Fmt::Auto0: return v <= 0 ? TK("value.auto") : fmt("%.0f", v);
     case Fmt::Preset: return v <= 0 ? TK("value.steam_links") : fmt("P%.0f", v);
     case Fmt::Prio: return v == 0 ? TK("value.leave") : fmt("%+.0f", v);
+    case Fmt::Mul: return fmt("%.2fx", v);
     }
     return fmt("%g", v);
 }
