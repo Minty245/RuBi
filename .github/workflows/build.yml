@@ -1,14 +1,11 @@
-# Builds the PC package on every push and pull request (downloadable from the run's Artifacts).
+# Builds the PC package when started by hand (Actions > Build > Run workflow; downloadable from the run's Artifacts for 7 days).
 # Publishing a GitHub release builds that release's tag and attaches the package to it, named after the tag
 # (v1.0.0 -> RuBi-PC-1.0.0.zip), plus the headset package it ships (the Steam Link Pyrowave release
 # named in HEADSET_VERSION), so the headset part can also be downloaded on the Frame from this release page.
 name: Build
 
 on:
-  push:
-    branches: ["**"]   # not tags: a release has its own run below
-  pull_request:
-  workflow_dispatch:
+  workflow_dispatch:   # by hand only: builds on every push used up the Actions storage
   release:
     types: [published]
 
@@ -51,7 +48,9 @@ jobs:
         run: RMLUI_PREFIX=~/deps/win ./build.sh
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'release'   # a release has its files attached instead
         with:
+          retention-days: 7
           name: RuBi-${{ env.VERSION }}
           path: dist/*.*
 
