@@ -224,6 +224,15 @@ static uint32_t packed_height(uint32_t h, int mode)
 }
 
 static const uint32_t kFrameMaxHeight = 8192;   // the Frame's decoder (probe, 2026-11-15)
+// 1.0.2: the packed picture may not hold more pixels than Steam Link's own largest stream, 1536x6144: Steam Link sets the
+// Frame's decoder up for that size, and a bigger picture is refused there (a tester's 1280-wide stream in 4:4:4 Foveated,
+// 1280x7680: every frame refused, no picture at all, Steam Link restarting the stream ~4 times a second). 832x6656
+// (4:4:4 at 832) decodes, so it's the pixel count, not the height.
+static const uint64_t kFrameMaxPixels = 1536ull * 6144ull;
+static bool fits_frame(uint32_t w, uint32_t ph, uint32_t lim)
+{
+	return ph <= lim && (uint64_t)w * ph <= kFrameMaxPixels;
+}
 
 // In-band marker for the headset (SEI user_data_unregistered on every picture).
 static const uint8_t kUuid[16] = {'S', 'L', 'F', 'C', '-', 'p', 'a', 'c', 'k', 'e', 'd', '-', 'v', '1', '.', '1'};
@@ -899,6 +908,23 @@ static bool mark_failed(uint32_t w, uint32_t h)   // true the first time
 	g_failed[next++ % 16] = {w, h};
 	return true;
 }
+// 1.0.2: safety net for a packed size the headset can't decode. Steam Link then never gets a picture and restarts the
+// stream (an encoder reset) several times a second; a healthy stream restarts only now and then. 10 restarts within 3 s
+// while packed: that size goes back to stock 4:2:0 until the encoder is destroyed, with a notice in the app.
+static struct { uint32_t w = 0, h = 0; double t[10] = {}; unsigned n = 0; uint32_t fw = 0, fh = 0; } g_rloop;
+static void reset_loop_check(uint32_t w, uint32_t h)
+{
+	if (g_rloop.w != w || g_rloop.h != h) { g_rloop.w = w; g_rloop.h = h; g_rloop.n = 0; }
+	const double now = now_ms();
+	g_rloop.t[g_rloop.n++ % 10] = now;
+	if (g_rloop.n < 10 || now - g_rloop.t[g_rloop.n % 10] > 3000.0) return;
+	if (mark_failed(w, h)) {
+		g_rloop.fw = w; g_rloop.fh = h;
+		rubi_log("[RuBi] %ux%u: Steam Link restarted the stream 10 times in %.1f s while packed (%s): the headset can't "
+		         "decode this picture size", w, h, (now - g_rloop.t[g_rloop.n % 10]) / 1000.0, mode_name(g_applied_mode));
+	}
+	g_rloop.n = 0;
+}
 // 0.1.2: vrlink's own reconfigure for the current size (deep copy), to go back to its picture if a packed encode fails
 static NV_ENC_RECONFIGURE_PARAMS g_vr_reconf;
 static NV_ENC_CONFIG g_vr_cfg;
@@ -915,9 +941,9 @@ static int mode_for(uint32_t w, uint32_t h, uint32_t max_h)
 	a->GetDesc(&d);
 	if (d.Width < w || d.Height < h) return -1;
 	uint32_t lim = std::min(max_h ? max_h : kFrameMaxHeight, kFrameMaxHeight);
-	if (m == kMode444f && (h != 4 * w || (w & 63) || packed_height(h, kMode444f) > lim)) m = kMode444;   // four square views
-	if (m == kMode444 && (packed_height(h, kMode444) > lim || (w & 63) || (h & 63))) m = kMode422;   // tiles: 64x64
-	if (packed_height(h, m) > lim) return -1;
+	if (m == kMode444f && (h != 4 * w || (w & 63) || !fits_frame(w, packed_height(h, kMode444f), lim))) m = kMode444;   // four square views
+	if (m == kMode444 && (!fits_frame(w, packed_height(h, kMode444), lim) || (w & 63) || (h & 63))) m = kMode422;   // tiles: 64x64
+	if (!fits_frame(w, packed_height(h, m), lim)) return -1;
 	return m;
 }
 
@@ -1110,6 +1136,8 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	if (!g_active.load() || g.failed || !p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER)
 		return reconf_rc(encoder, p);
 	settings_poll();
+	if (p->resetEncoder && g_cfg_encoder == encoder && g_applied_mode >= 0)
+		reset_loop_check(p->reInitEncodeParams.encodeWidth, p->reInitEncodeParams.encodeHeight);
 	NV_ENC_RECONFIGURE_PARAMS q = *p;
 	NV_ENC_INITIALIZE_PARAMS &ip = q.reInitEncodeParams;
 	const uint32_t vh = ip.encodeHeight;
@@ -1127,7 +1155,12 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	int mode = (vh && !size_failed(ip.encodeWidth, vh)) ? mode_for(ip.encodeWidth, vh, ip.maxEncodeHeight) : -1;
 	if (mode < 0) {
 		if (g_cfg_encoder == encoder && g_applied_mode >= 0) {
-			rubi_log("[RuBi] %ux%u: stock 4:2:0 picture", ip.encodeWidth, vh);
+			if (g_rloop.fw == ip.encodeWidth && g_rloop.fh == vh)
+				rubi_log("[RuBi] %ux%u: stock 4:2:0 picture from now on: the headset couldn't decode it packed. Lower "
+				         "Steam Link's stream width or pick another colour mode, and send rubi.log if it keeps happening",
+				         ip.encodeWidth, vh);
+			else
+				rubi_log("[RuBi] %ux%u: stock 4:2:0 picture", ip.encodeWidth, vh);
 			q.resetEncoder = 1; q.forceIDR = 1;   // back to vrlink's size
 		}
 		g_cfg_encoder = nullptr;
@@ -1493,6 +1526,7 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 		         ip->encodeHeight, ip->maxEncodeWidth, ip->maxEncodeHeight, g_active.load() ? "" : " - inactive");
 	g.failed = false;   // a new stream: try again
 	memset(g_failed, 0, sizeof(g_failed));
+	g_rloop = {};
 	g_vr_saved = false;
 	g_cfg_encoder = nullptr;
 	g_applied_mode = -1;

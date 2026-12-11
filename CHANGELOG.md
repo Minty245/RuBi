@@ -2,6 +2,11 @@
 
 Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 
+- **1.0.2**: fixes no picture (Steam Link restarting the stream several times a second) with wide streams. The packed
+  picture now stays within the pixel count of Steam Link's own largest stream (1536x6144), which is what the Frame's
+  decoder is set up for: 4:4:4 Foveated up to 1216 wide (was 1344), 4:2:2 up to 1280 wide, 4:4:4 unchanged (1024).
+  Wider streams fall back to 4:2:2 or stock. A safety net sends a size stock if Steam Link restarts the stream 10 times
+  in 3 s while it's packed, with a notice in the app.
 - **1.0.1**: new **bitrate multiplier** (`multiplier`, 0.5–2.0, live): Steam Link's own bitrate x the multiplier, with
   no file patches, and a short trim back towards 1.0x after a lost frame, as in Steam Link Pyrowave (app: Stream >
   Quality). The headset installer signs in the same way as `ssh` in a normal PowerShell window until RuBi's own key

@@ -130,9 +130,12 @@ from Steam Link's own timing captures. It saves to `%LOCALAPPDATA%\RuBi\settings
 also edit by hand (`settings.example.txt` documents every line). Changes apply within a second unless noted.
 
 - `mode` (the app's **Colour** choice): `off` (Steam Link's own 4:2:0 stream), `422`, `444f` (**4:4:4 Foveated**,
-  recommended and the default since 1.0.0) or `444`. The taller picture has to fit the Frame's decoder (8192 tall):
-  `444f` (1.5x tall) handles streams up to 1344 wide and `444` (2x tall) up to 1024 wide, both in multiples of 64.
-  Wider streams use 4:2:2.
+  recommended and the default since 1.0.0) or `444`. The taller picture has to fit the Frame's decoder, which takes
+  no more pixels than Steam Link's own largest stream (1536x6144): `444f` (1.5x tall) handles streams up to 1216 wide,
+  `444` (2x tall) up to 1024 wide, both in multiples of 64, and `422` up to 1280 wide. Wider streams use 4:2:2, or
+  stay stock if that doesn't fit either. If the headset still can't decode a packed size (Steam Link then keeps
+  restarting the stream with no picture), RuBi notices within a few seconds and sends that size stock, with a notice
+  in the app.
 - `mode=444f`: 4:4:4 only in the sharp area you're looking at (Steam Link's gaze insets), with Steam Link's own
   4:2:0 around it. The picture is 1.5x tall instead of 2x, so there's less to encode and send, and it fits wider
   streams. Needs the headset

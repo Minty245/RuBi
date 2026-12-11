@@ -242,10 +242,10 @@ const ModeDef kModes[] = {
      "RuBi AQ and GPU priority do nothing either. The pacing switches and encoder options still apply.", false,
      "none", "Latency: none (stock Steam Link)"},
     {1, "422", "4:2:2",
-     "Twice the colour detail of a normal stream, everywhere.", false, "mild", "Latency: mild, about +2 ms over Off"},
+     "Twice the colour detail of a normal stream, everywhere. Streams up to 1280 wide; wider ones stay stock.", false, "mild", "Latency: mild, about +2 ms over Off"},
     {4, "444f", "4:4:4 Foveated",
      "Recommended, and the default. Full colour detail in the sharp area where you look, Steam Link's normal colour "
-     "around it. The same colour where it counts as 4:4:4, for less bitrate and headset work. Streams up to 1344 wide; "
+     "around it. The same colour where it counts as 4:4:4, for less bitrate and headset work. Streams up to 1216 wide; "
      "wider ones use 4:2:2.", true, "mild", "Latency: mild, about +2 ms over Off \xC2\xB7 headset battery about +1.4 W"},
     {3, "444", "4:4:4",
      "Full colour detail everywhere, for the most bitrate and headset work. Streams up to 1024 wide; wider ones use "
