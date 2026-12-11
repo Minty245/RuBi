@@ -2,7 +2,12 @@
 
 Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 
-- **1.0.0** (unreleased): **renamed RuBi**, easier to set up, and the first version meant for everyone. Installing it
+- **1.0.1**: new **bitrate multiplier** (`multiplier`, 0.5–2.0, live): Steam Link's own bitrate x the multiplier, with
+  no file patches, and a short trim back towards 1.0x after a lost frame, as in Steam Link Pyrowave (app: Stream >
+  Quality). The headset installer signs in the same way as `ssh` in a normal PowerShell window until RuBi's own key
+  works (fixes "Permission denied (publickey,password)" for people who sign in with their own key), and accepts
+  `steamos@address` as the address. Release builds only run for a release or by hand.
+- **1.0.0**: **renamed RuBi**, easier to set up, and the first version meant for everyone. Installing it
   removes Steam Link Full Colour and moves its settings, headset record and SSH key to `%LOCALAPPDATA%\RuBi`; the
   old `%TEMP%\slfc_off` switch still works. The **RuBi app**
   (Start menu; based on Steam Link Pyrowave's app, desktop only): colour mode, the fine-tuning and experimental options,
@@ -15,9 +20,7 @@ Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
   now the default** (was 4:2:2); a `mode` line in an existing settings.txt is kept. It needs the headset part 1.2.0 or
   newer (1.0.0 ships 1.2.2, whose full colour rebuild no longer adds to Steam Link's decode time: full colour costs about
   2 ms instead of 3–5): update the headset from the app's Headset page. The adaptive quantisation setting is now
-  called **RuBi AQ** (the `adaptive` key is unchanged). New **bitrate multiplier** (`multiplier`, 0.5–2.0, live):
-  Steam Link's own bitrate x the multiplier, with no file patches, and a short trim back towards 1.0x after a lost
-  frame, as in Steam Link Pyrowave. The installers and app now say plainly that full colour hooks
+  called **RuBi AQ** (the `adaptive` key is unchanged). The installers and app now say plainly that full colour hooks
   into the SteamVR compositor, so a SteamOS or SteamVR update can break it until the headset part is updated.
 - **0.5.0** (not released on its own; part of 1.0.0): encoder latency experiments, all off by default. At each stream
   start the log lists Steam Link's own encoder settings (preset, tuning, multi-pass, lookahead, AQ, P interval, VBV).
