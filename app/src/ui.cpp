@@ -99,6 +99,8 @@ const std::pair<const char *, const char *> kText[] = {
     {"warning.no_driver", "The driver hasn't run yet. Start SteamVR with Steam Link: the driver loads with it."},
     {"warning.pyrowave", "Steam Link Pyrowave is also installed and loaded, so RuBi is staying out of the way. " "Use one or the other: disable one of them in SteamVR's Startup / Shutdown > Manage Add-ons."},
     {"notice.driver", "Driver: {message}"},
+    {"notice.fallback", "{chosen} doesn't fit this {size} stream, so it's using {live} instead. Lower Steam Link's stream width to get {chosen} back."},
+    {"value.stock", "Steam Link's normal 4:2:0"},
     {"status.streaming", "Streaming"},
     {"status.not_streaming", "Not streaming"},
     {"status.no_driver", "Driver not started yet"},
@@ -421,6 +423,23 @@ struct App::Impl {
         else if (status.pyrowave_conflict)
             warning = TK("warning.pyrowave");
         notice = status.notice.empty() ? std::string() : fill(TK("notice.driver"), {{"message", status.notice}});
+        // 1.0.2: the live mode isn't the chosen one (the stream is too big for it): say so, even when it was handled
+        if (notice.empty() && streaming && status.width > 0 && !status.mode.empty()) {
+            const std::string &lm = status.mode;
+            const int live = lm.find("gaze insets") != std::string::npos ? 4 : lm.rfind("4:4:4", 0) == 0 ? 3
+                           : lm.rfind("4:2:2", 0) == 0 ? 1 : lm.rfind("copy", 0) == 0 ? 0 : -1;
+            const int chosen = (int)std::lround(settings.get("mode"));
+            if (chosen >= 0 && live != chosen) {
+                auto label = [](int v) {
+                    for (const ModeDef &m : kModes)
+                        if (m.value == v) return T(std::string("mode.") + m.id + ".label", m.label);
+                    return TK("value.stock");
+                };
+                notice = fill(TK("notice.fallback"),
+                              {{"chosen", label(chosen)}, {"live", live <= 0 ? TK("value.stock") : label(live)},
+                               {"size", fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height)}});
+            }
+        }
         footer_title = streaming ? TK("status.streaming")
                      : status.log_found ? TK("status.not_streaming") : TK("status.no_driver");
         footer_sub = streaming ? (status.mode.empty() ? TK("status.streaming.note")

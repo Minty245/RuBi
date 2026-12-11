@@ -1153,6 +1153,17 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 		return reconf_rc(encoder, p);
 	}
 	int mode = (vh && !size_failed(ip.encodeWidth, vh)) ? mode_for(ip.encodeWidth, vh, ip.maxEncodeHeight) : -1;
+	if (mode < 0 && g_set.mode >= 0 && vh) {
+		// 1.0.2: a full colour mode is chosen but this size stays stock (too big to pack, or refused before): say so
+		// in the reconfigure line the app reads, so it can tell the user what's live
+		static uint32_t told_key = 0;
+		const uint32_t key = ip.encodeWidth << 16 ^ vh;
+		if (told_key != key) {
+			told_key = key;
+			rubi_log("[RuBi] reconfigure %ux%u -> %ux%u, off (no full colour mode fits this size)", ip.encodeWidth, vh,
+			         ip.encodeWidth, vh);
+		}
+	}
 	if (mode < 0) {
 		if (g_cfg_encoder == encoder && g_applied_mode >= 0) {
 			if (g_rloop.fw == ip.encodeWidth && g_rloop.fh == vh)
