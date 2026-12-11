@@ -30,7 +30,7 @@ const Def kDefaults[] = {
     {"mode", 4, "off | 422 | 444f (4:4:4 Foveated, the default) | 444"},
     {"luma_adjust", 1, "4:2:2 only: corrects brightness for the headset's colour reconstruction"},
     {"colour_qp", 0, "quality offset for the packed colour (-10..20; positive = fewer bits for colour)"},
-    {"multiplier", 1, "Steam Link's bitrate x this, 0.5..1.5 (live; above 1.0 can cause retransmits)"},
+    {"multiplier", 1, "Steam Link's bitrate x this, 0.5..2.0 (live; above 1.0 can cause retransmits)"},
     {"adaptive", 0, "RuBi's own adaptive quantisation (live)"},
     {"adaptive_strength", 1, "0.2..3"},
     {"two_pass", 0, "NVENC two-pass (next stream start; adds encode time)"},

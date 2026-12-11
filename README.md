@@ -145,13 +145,14 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
 
 ### Optional: picture quality (all off by default; app: Stream > Quality)
 
-- `multiplier`: `0.5`–`1.5` (default `1.0`) multiplies Steam Link's own HEVC bitrate, with no file patches (the
+- `multiplier`: `0.5`–`2.0` (default `1.0`) multiplies Steam Link's own HEVC bitrate, with no file patches (the
   dongle's 232 Mbps link limit included). Steam Link changes its bitrate on nearly every frame; RuBi multiplies each
   change, so it follows Steam Link's target up and down, including its own back-off when the link gets worse. Above
   `1.0`, a keyframe request or encoder reset from Steam Link (a lost frame) trims half the extra for a moment, then it
   climbs back within about 0.3 s, never below `1.0`x. Steam Link still paces and protects the stream for its own
-  bitrate, so above `1.0` there's less room for its error correction: raise it in small steps and watch for
-  the retransmit count in Steam Link's debug overlay. Works with every colour mode, Off included. Switches live;
+  bitrate, so above `1.0` there's less room for its error correction. Steam Link encodes at about two thirds of its
+  link estimate, so above about `1.5` RuBi sends more than Steam Link thinks the link can carry. Raise it in small
+  steps and watch the retransmit count in Steam Link's debug overlay. Works with every colour mode, Off included. Switches live;
   `rubi.log` shows the bitrate before and after every 10 s (`bitrate 1.20x ...`).
 - `adaptive`: `1` turns on RuBi AQ, RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
   busy, detailed areas fewer, where the errors are hidden. It does the job of NVENC's `aq` in a small GPU pass instead

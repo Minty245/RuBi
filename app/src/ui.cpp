@@ -150,7 +150,7 @@ const RowDef kRows[] = {
      "Shifts bits between colour and brightness in the packed picture. Positive gives colour fewer bits and brightness "
      "more; negative the other way. 0 is a good start.", false, -10, 20, 1, Fmt::Signed},
     {"multiplier", "Bitrate multiplier",
-     "Multiplies Steam Link's own bitrate, with no file patches (the dongle's limit included). It follows Steam Link's target up and down, and after a lost frame it trims back towards 1.0x for a moment. Above 1.0 leaves less room for Steam Link's error correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Live.", false, 0.5f, 1.5f, 0.05f, Fmt::Mul},
+     "Multiplies Steam Link's own bitrate, with no file patches (the dongle's limit included). It follows Steam Link's target up and down, and after a lost frame it trims back towards 1.0x for a moment. Above 1.0 leaves less room for Steam Link's error correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Above about 1.5, Steam Link sends more than its own estimate of what the link can carry. Live.", false, 0.5f, 2.0f, 0.05f, Fmt::Mul},
     {"adaptive", "RuBi AQ",
      "Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail "
      "fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off). Use this or NVENC's "

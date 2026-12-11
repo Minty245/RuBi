@@ -114,7 +114,7 @@ static double now_ms()
 //   adaptive_strength=1.0     0.4.0: its strength (0.2-3; x264-like scale: 1.0 = about 1 QP per 2x detail)
 //   preset=0                  0.5.0: NVENC preset 1-7 instead of Steam Link's (P2); 0 = Steam Link's. Next stream
 //   (tuning=                  0.5.0 only; removed in 1.0.0, ignored: Steam Link's ultra-low latency is the right one)
-//   multiplier=1.0            1.0.0: Steam Link's bitrate x this (0.5-1.5), live; above 1.0 a lost frame trims the
+//   multiplier=1.0            1.0.0: Steam Link's bitrate x this (0.5-2.0), live; above 1.0 a lost frame trims the
 //                             excess for a moment (as Steam Link Pyrowave's safety brake). No file patch needed
 //   gpu_priority=0            0.5.0: GPU thread priority of Steam Link's D3D11 device, -7..7; 0 = leave it. Live
 //   aq=0, aq_strength=0       0.4.0: NVENC spatial adaptive quantisation, strength 1-15 (0 = NVENC's auto), next stream
@@ -179,7 +179,7 @@ static void settings_poll()
 			else if (!strcmp(k, "two_pass")) s.two_pass = atoi(v) != 0;
 			else if (!strcmp(k, "aq")) s.aq = atoi(v) != 0;
 			else if (!strcmp(k, "aq_strength")) s.aq_strength = std::max(0, std::min(15, atoi(v)));
-			else if (!strcmp(k, "multiplier")) { float m = (float)atof(v); s.multiplier = m > 0 ? std::max(0.5f, std::min(1.5f, m)) : 1.0f; }
+			else if (!strcmp(k, "multiplier")) { float m = (float)atof(v); s.multiplier = m > 0 ? std::max(0.5f, std::min(2.0f, m)) : 1.0f; }
 		}
 		if (f) fclose(f);
 	}

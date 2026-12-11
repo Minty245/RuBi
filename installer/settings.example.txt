@@ -20,7 +20,7 @@ no_slow_reset=0
 # two_pass: 1 = NVENC two-pass rate control (quarter-resolution first pass). Better bit allocation, but adds encode time
 #   (more with the taller full colour picture). Applies from the next stream start.
 two_pass=0
-# multiplier: 0.5-1.5, default 1.0. Steam Link's own bitrate x this, live, with no file patches (the dongle's limit
+# multiplier: 0.5-2.0, default 1.0. Steam Link's own bitrate x this, live, with no file patches (the dongle's limit
 #   included). Above 1.0 a lost frame trims it back towards 1.0x for a moment. Leaves less room for Steam Link's error
 #   correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Works with every mode.
 multiplier=1.0
