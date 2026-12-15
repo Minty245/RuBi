@@ -47,6 +47,17 @@ $keyDir = Join-Path $data 'ssh'
 $key = Join-Path $keyDir 'id_ed25519'
 $keyName = "rubi@$($env:COMPUTERNAME -replace '[^A-Za-z0-9_.-]', '')"
 $base = @('-o', 'StrictHostKeyChecking=accept-new')
+# Windows' own OpenSSH first: other copies on PATH (Git, MSYS2, Cygwin) read "C:\..." as a host name and keep their
+# own keys and known hosts.
+function Find-Tool($name) {
+    $p = Join-Path $env:SystemRoot "System32\OpenSSH\$name.exe"
+    if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    $c = Get-Command "$name.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c) { return $c.Source }
+    return $null
+}
+$sshExe = Find-Tool 'ssh'
+$scpExe = Find-Tool 'scp'
 # Only once this PC's key is known to work does ssh use it alone (IdentitiesOnly avoids "too many authentication
 # failures" with many keys loaded). Until then ssh signs in exactly as it does in a normal PowerShell window: the
 # user's own keys, agent and ~/.ssh/config, or the password.
@@ -55,7 +66,10 @@ function Get-SshArgs { if ($script:keyOk) { return $base + @('-i', $key, '-o', '
 function Get-PublicKey { return (Get-Content "$key.pub" | Select-Object -First 1).Trim() }
 function Test-Key($target) {
     if ($NoKey -or -not (Test-Path $key)) { return $false }
-    & ssh.exe @base -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 $target true 2>$null
+    # Windows PowerShell 5.1 (what the app starts) makes redirected ssh errors fatal under 'Stop': a key the Frame
+    # doesn't have yet ended the whole install with "Permission denied (publickey,password)." before any password prompt.
+    $ErrorActionPreference = 'Continue'
+    & $sshExe @base -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 $target true 2>&1 | Out-Null
     $script:keyOk = ($LASTEXITCODE -eq 0)
     return $script:keyOk
 }
@@ -64,11 +78,11 @@ function Initialize-Key($target) {
     if ($NoKey) { return $false }
     if (Test-Key $target) { Write-Host 'Signing in with this PC''s key (no password needed).'; return $true }
     if (-not (Test-Path $key)) {
-        $kg = Get-Command ssh-keygen.exe -ErrorAction SilentlyContinue
+        $kg = Find-Tool 'ssh-keygen'
         if (-not $kg) { Write-Warning 'ssh-keygen is missing: continuing with the password.'; return $false }
         New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
         # Start-Process passes the command line as written, so -N "" reaches ssh-keygen as an empty passphrase
-        Start-Process -FilePath $kg.Source -ArgumentList "-q -t ed25519 -N `"`" -C $keyName -f `"$key`"" -NoNewWindow -Wait
+        Start-Process -FilePath $kg -ArgumentList "-q -t ed25519 -N `"`" -C $keyName -f `"$key`"" -NoNewWindow -Wait
         if (-not (Test-Path "$key.pub")) { Write-Warning 'Could not make a key: continuing with the password.'; return $false }
     }
     $pub = Get-PublicKey
@@ -77,7 +91,14 @@ function Initialize-Key($target) {
     Write-Host "  The key stays on this PC ($keyDir) and is added to ~/.ssh/authorized_keys on the Frame."
     Write-Host '  Anyone who can read your Windows files could use it to open a terminal on the Frame, like the password.'
     Write-Host '  Remove from the Frame takes it off the Frame again.'
-    & ssh.exe @base $target "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF '$pub' ~/.ssh/authorized_keys || echo '$pub' >> ~/.ssh/authorized_keys)"
+    # Password only (PubkeyAuthentication=no): the user's own keys can't ask for their passphrase, which looks just like
+    # the Frame's password prompt. The key goes in on stdin (no quotes for Windows to mangle), awk drops Windows' \r, and
+    # the chmods are sshd's rule (it ignores authorized_keys that others can write to).
+    $cmd = 'umask 077; mkdir -p ~/.ssh; awk ''{sub(/\r$/,e)} NF'' > ~/.ssh/.rubi_key; touch ~/.ssh/authorized_keys; ' +
+           'chmod go-w ~; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys; ' +
+           'grep -qxFf ~/.ssh/.rubi_key ~/.ssh/authorized_keys || cat ~/.ssh/.rubi_key >> ~/.ssh/authorized_keys; ' +
+           'rm -f ~/.ssh/.rubi_key'
+    $pub | & $sshExe @base -o PubkeyAuthentication=no $target $cmd
     if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not add the key on the Frame: continuing with the password.'; return $false }
     if (Test-Key $target) { Write-Host 'Key set up: no more passwords for this Frame.' -ForegroundColor Green; return $true }
     Write-Warning 'The Frame did not accept the key: continuing with the password.'
@@ -92,9 +113,7 @@ function Finish($code) {
 try {
     $title = if ($Uninstall) { 'remove the headset part' } else { 'install the headset part' }
     Write-Host "RuBi - $title" -ForegroundColor Cyan
-    $ssh = Get-Command ssh.exe -ErrorAction SilentlyContinue
-    $scp = Get-Command scp.exe -ErrorAction SilentlyContinue
-    if (-not $ssh -or -not $scp) { throw 'The Windows OpenSSH client is missing: Settings > System > Optional features > add "OpenSSH Client".' }
+    if (-not $sshExe -or -not $scpExe) { throw 'The Windows OpenSSH client is missing: Settings > System > Optional features > add "OpenSSH Client".' }
 
     $s = Read-State
     if (-not $Frame) {
@@ -123,7 +142,7 @@ try {
             $pub = Get-PublicKey
             $unkey = "f=~/.ssh/authorized_keys; if [ -f `$f ]; then (umask 077; grep -vxF '$pub' `$f > `$f.rubi; mv `$f.rubi `$f); fi; "
         }
-        & ssh.exe @(Get-SshArgs) -t $target "$unkey[ -f ~/.local/lib/slp/uninstall.sh ] && bash ~/.local/lib/slp/uninstall.sh$rb || echo 'The headset part was not installed.'"
+        & $sshExe @(Get-SshArgs) -t $target "$unkey[ -f ~/.local/lib/slp/uninstall.sh ] && bash ~/.local/lib/slp/uninstall.sh$rb || echo 'The headset part was not installed.'"
         # a reboot ends the SSH session, so ssh may report the dropped connection (255)
         if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 255) { throw "Removing failed (ssh exit code $LASTEXITCODE; see the messages above)." }
         $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = ''; $s['removed'] = '1'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
@@ -156,11 +175,11 @@ try {
     Write-Host ''
     if (-not (Initialize-Key $target)) { Write-Host "ssh may ask for the Frame password twice: once to copy, once to install." }
     Write-Host "Copying to $target..."
-    & scp.exe @(Get-SshArgs) $pkg.FullName "${target}:/tmp/$($pkg.Name)"
+    & $scpExe @(Get-SshArgs) $pkg.FullName "${target}:/tmp/$($pkg.Name)"
     if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Is SSH turned on on the Frame, and is the address right? (see the steps on the Headset page)' }
     $cmd = "set -e; cd /tmp && rm -rf '$dir' && tar -xzf '$($pkg.Name)' && bash '$dir/install.sh' --full-colour$rb; rm -rf '/tmp/$dir' '/tmp/$($pkg.Name)'"
     Write-Host 'Installing on the Frame...'
-    & ssh.exe @(Get-SshArgs) -t $target $cmd
+    & $sshExe @(Get-SshArgs) -t $target $cmd
     if ($LASTEXITCODE -ne 0 -and -not ($LASTEXITCODE -eq 255 -and -not $NoReboot)) {
         throw "Install on the Frame failed (ssh exit code $LASTEXITCODE; see the messages above)."
     }

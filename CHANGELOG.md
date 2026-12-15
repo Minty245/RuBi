@@ -2,6 +2,10 @@
 
 Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 
+- **1.0.3**: fixes the headset installer stopping with "Permission denied (publickey,password)" before it asked for
+  the password (Windows PowerShell treated ssh's failed key check as fatal). It now uses Windows' own ssh, adds its key
+  with the password only (your own keys can't ask for a passphrase that looks like the Frame's password), and fixes the
+  Frame's ~/.ssh permissions so the key is accepted, as UmeFrame's installer does.
 - **1.0.2**: fixes no picture (Steam Link restarting the stream several times a second) with wide streams. The packed
   picture now stays within the pixel count of Steam Link's own largest stream (1536x6144), which is what the Frame's
   decoder is set up for: 4:4:4 Foveated up to 1216 wide (was 1344), 4:2:2 up to 1280 wide, 4:4:4 unchanged (1024).
