@@ -258,6 +258,7 @@ static PNVENCDESTROYENCODER g_destroy;
 static PNVENCGETLASTERROR g_lasterr;
 static PNVENCUNLOCKBITSTREAM g_unlock;           // AV1
 static PNVENCINVALIDATEREFFRAMES g_invalidate;   // AV1
+static PNVENCDESTROYBITSTREAMBUFFER g_destroy_bs;   // AV1
 static std::atomic<bool> g_active{false};   // decided when the function list is patched
 
 // vrlink's input textures: registered -> mapped handle -> texture
@@ -1227,10 +1228,12 @@ static void timing_done(void *key, uint32_t bytes, uint32_t qp, bool av1)
 	if (now - g_tm.since < 10000 || !g_tm.frames) return;
 	const double n = (double)g_tm.frames, t = now - g_tm.since;
 	char extra[48] = "";
+	char more[24] = "";
 	if (av1) snprintf(extra, sizeof(extra), ", %llu keyframes so far", (unsigned long long)g_av1.keys);
+	if (av1) snprintf(more, sizeof(more), ", %zu buffers", av1::buffers());
 	if (t < 12000)    // not across a pause between streams
-		rubi_log("[RuBi] %s: %.0f fps, %.1f Mbps (asked for %.1f), encode %.2f ms avg %.2f max, average QP %.1f%s", av1 ? "AV1" : "HEVC",
-		         n * 1000.0 / t, g_tm.bytes * 8.0 / t / 1000.0, g_tm.ask / 1e6, g_tm.sum / n, g_tm.max, g_tm.qp / n, extra);
+		rubi_log("[RuBi] %s: %.0f fps, %.1f Mbps (asked for %.1f), encode %.2f ms avg %.2f max, average QP %.1f%s%s", av1 ? "AV1" : "HEVC",
+		         n * 1000.0 / t, g_tm.bytes * 8.0 / t / 1000.0, g_tm.ask / 1e6, g_tm.sum / n, g_tm.max, g_tm.qp / n, extra, more);
 	g_tm.frames = g_tm.bytes = g_tm.qp = 0;
 	g_tm.sum = g_tm.max = 0;
 	g_tm.since = now;
@@ -1258,7 +1261,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 			// no picture even with plain AV1, right from the start: a headset without RuBi's AV1 part
 			else if (g_av1.frames < 3000 && reset_loop(w, h)) {
 				av1_stop("the headset shows no AV1 picture (is the headset part up to date?)");
-				av1::close();
+				av1::close(true);
 				return NV_ENC_SUCCESS;
 			}
 		}
@@ -1650,12 +1653,12 @@ static bool av1_encode(void *encoder, NV_ENC_PIC_PARAMS *p, NVENCSTATUS &r)
 		if (mode >= 0) {      // once more with Steam Link's own picture, in a fresh session
 			rubi_log("[RuBi] AV1 at %ux%u (%s): %s; plain 4:2:0 at this size", w, packed_height(h, mode), mode_name(mode), err);
 			mark_failed(w, h);
-			av1::close();
+			av1::close(true);
 			continue;
 		}
 		const bool running = g_av1.frames > 0;
 		av1_stop(err);
-		av1::close();
+		av1::close(true);
 		if (running) rubi_log("[RuBi] AV1 stopped while streaming: restart the stream (the headset still expects AV1)");
 		p->encodePicFlags |= NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
 		return false;
@@ -1671,6 +1674,13 @@ static NVENCSTATUS NVENCAPI hook_Unlock(void *encoder, NV_ENC_OUTPUT_PTR out)
 {
 	if (g_av1.encoder == encoder && av1::owns(out)) return (NVENCSTATUS)av1::unlock(out);
 	return g_unlock(encoder, out);
+}
+
+// Steam Link makes new bitstream buffers for every picture size
+static NVENCSTATUS NVENCAPI hook_DestroyBitstream(void *encoder, NV_ENC_OUTPUT_PTR out)
+{
+	if (g_av1.encoder == encoder) av1::forget(out);
+	return g_destroy_bs(encoder, out);
 }
 
 static NVENCSTATUS NVENCAPI hook_Invalidate(void *encoder, uint64_t ts)
@@ -1835,6 +1845,9 @@ static NVENCSTATUS NVENCAPI hook_Register(void *encoder, NV_ENC_REGISTER_RESOURC
 	if (r == NV_ENC_SUCCESS && rr && rr->resourceType == NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX) {
 		std::lock_guard<std::mutex> lk(g_mx);
 		bool found = false;
+		for (size_t i = 0; i < g_vrtex.size();)   // 1.1.0: a handle used again belonged to a texture that is gone (after a resize)
+			if (g_vrtex[i].reg == rr->registeredResource && g_vrtex[i].tex != rr->resourceToRegister) g_vrtex.erase(g_vrtex.begin() + (ptrdiff_t)i);
+			else ++i;
 		for (auto &t : g_vrtex) if (t.tex == rr->resourceToRegister) { t.reg = rr->registeredResource; found = true; }
 		if (!found) g_vrtex.push_back({rr->resourceToRegister, rr->registeredResource, nullptr});
 	}
@@ -1846,7 +1859,10 @@ static NVENCSTATUS NVENCAPI hook_Map(void *encoder, NV_ENC_MAP_INPUT_RESOURCE *m
 	NVENCSTATUS r = g_map(encoder, mr);
 	if (r == NV_ENC_SUCCESS && mr) {
 		std::lock_guard<std::mutex> lk(g_mx);
-		for (auto &t : g_vrtex) if (t.reg == mr->registeredResource) t.mapped = mr->mappedResource;
+		for (auto &t : g_vrtex) {
+			if (t.reg == mr->registeredResource) t.mapped = mr->mappedResource;
+			else if (t.mapped == mr->mappedResource) t.mapped = nullptr;
+		}
 	}
 	return r;
 }
@@ -1952,6 +1968,7 @@ static NVENCSTATUS NVENCAPI hook_CreateInstance(NV_ENCODE_API_FUNCTION_LIST *lis
 	swap_entry(list->nvEncEncodePicture, g_encode, (PNVENCENCODEPICTURE)hook_Encode);
 	swap_entry(list->nvEncLockBitstream, g_lock, (PNVENCLOCKBITSTREAM)hook_Lock);
 	swap_entry(list->nvEncUnlockBitstream, g_unlock, (PNVENCUNLOCKBITSTREAM)hook_Unlock);
+	swap_entry(list->nvEncDestroyBitstreamBuffer, g_destroy_bs, (PNVENCDESTROYBITSTREAMBUFFER)hook_DestroyBitstream);
 	swap_entry(list->nvEncInvalidateRefFrames, g_invalidate, (PNVENCINVALIDATEREFFRAMES)hook_Invalidate);
 	swap_entry(list->nvEncRegisterResource, g_register, (PNVENCREGISTERRESOURCE)hook_Register);
 	swap_entry(list->nvEncMapInputResource, g_map, (PNVENCMAPINPUTRESOURCE)hook_Map);

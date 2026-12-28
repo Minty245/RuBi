@@ -7,10 +7,12 @@
 #include <initguid.h>
 #include "../third_party/nvenc12/nvEncodeAPI.h"
 #include "av1_enc.h"
+#include <atomic>
 #include <cstdio>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -25,8 +27,11 @@ struct Slot {
 	NV_ENC_INPUT_PTR mapped = nullptr;
 	NV_ENC_OUTPUT_PTR out = nullptr;
 	HANDLE ev = nullptr;             // ours, registered with our session
-	bool waiting = false, locked = false;
-	std::vector<uint8_t> tail, data;  // the marker, and the picture with the marker behind it
+	bool waiting = false, locked = false;   // being encoded; collected by Steam Link and not given back yet
+	std::atomic<bool> ready{false};         // waiting, and data / res are already here
+	uint64_t used = 0;
+	std::vector<uint8_t> tail, data;        // the marker; the picture with the marker behind it, in our own memory
+	Locked res = {};
 };
 
 // Passes our events on to Steam Link's, in the order the pictures went in (NVENC finishes them in that order).
@@ -58,6 +63,18 @@ struct Relay {
 		{ std::lock_guard<std::mutex> lk(m); q.emplace_back(ours, theirs); }
 		cv.notify_one();
 	}
+	void flush(HANDLE ours)      // until the thread has let go of this event (200 ms at most)
+	{
+		for (int k = 0; k < 200; ++k) {
+			{
+				std::lock_guard<std::mutex> lk(m);
+				bool there = false;
+				for (auto &p : q) there |= p.first == ours;
+				if (!there) return;
+			}
+			Sleep(1);
+		}
+	}
 	void start() { quit = false; t = std::thread([this] { run(); }); }
 	void stop()
 	{
@@ -75,7 +92,10 @@ ID3D11Multithread *mt = nullptr;
 NV_ENC_CONFIG cfg;
 NV_ENC_INITIALIZE_PARAMS ip;
 Rate last = {};
-std::vector<Slot> slots;         // one per bitstream buffer of Steam Link's; guarded by mx
+std::vector<std::shared_ptr<Slot>> slots;   // one per bitstream buffer of Steam Link's; guarded by mx
+std::atomic<int> collecting{0};  // threads inside NvEncLockBitstream, which runs without mx
+uint64_t pictures = 0;
+const size_t kKeep = 24;         // Steam Link uses 6 at a time and makes new ones for every picture size
 Relay &relay = *new Relay;       // never destroyed: SteamVR can exit mid-stream, and a running std::thread's destructor aborts
 std::recursive_mutex mx;
 
@@ -119,32 +139,92 @@ void drop_event(HANDLE &h)
 }
 }   // namespace
 
+namespace {
+Slot *find(void *key)
+{
+	for (auto &s : slots) if (s->key == key) return s.get();
+	return nullptr;
+}
+
+// NVENC's buffer into our own memory, and back to NVENC right away. Without mx: it may wait.
+NVENCSTATUS collect(Slot &s, bool nowait)
+{
+	NV_ENC_LOCK_BITSTREAM lb = {};
+	lb.version = NV_ENC_LOCK_BITSTREAM_VER;
+	lb.doNotWait = nowait ? 1 : 0;
+	lb.outputBitstream = s.out;
+	const NVENCSTATUS n = api.nvEncLockBitstream(enc, &lb);
+	if (n != NV_ENC_SUCCESS) return n;
+	const uint8_t *d = static_cast<const uint8_t *>(lb.bitstreamBufferPtr);
+	s.data.assign(d, d + lb.bitstreamSizeInBytes);
+	s.data.insert(s.data.end(), s.tail.begin(), s.tail.end());
+	s.res = {lb.frameIdx, (uint32_t)s.data.size(), (uint32_t)lb.pictureType, lb.frameAvgQP, lb.outputTimeStamp, s.data.data()};
+	api.nvEncUnlockBitstream(enc, s.out);
+	s.ready = true;
+	return NV_ENC_SUCCESS;
+}
+
+// a picture still being encoded: wait for it (ms at most), so that Steam Link can still collect it
+void finish(Slot &s, int ms)
+{
+	for (; s.waiting && !s.ready && ms > 0; --ms) {
+		const NVENCSTATUS n = collect(s, true);
+		if (n != NV_ENC_ERR_LOCK_BUSY && n != NV_ENC_ERR_ENCODER_BUSY) break;
+		Sleep(1);
+	}
+	if (s.ev) relay.flush(s.ev);
+}
+
+void drop(Slot &s)               // everything NVENC knows about; a collected picture stays
+{
+	drop_input(s);
+	if (s.out) { api.nvEncDestroyBitstreamBuffer(enc, s.out); s.out = nullptr; }
+	drop_event(s.ev);
+}
+void wait_collectors() { while (collecting.load()) Sleep(0); }
+}   // namespace
+
 bool is_open() { return enc != nullptr; }
 
-void close()
+void close(bool keep)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
+	wait_collectors();
+	if (enc && keep)
+		for (auto &s : slots) finish(*s, 1000);
 	relay.stop();
 	if (enc) {
-		for (Slot &s : slots) {
-			if (s.locked) api.nvEncUnlockBitstream(enc, s.out);
-			drop_input(s);
-			if (s.out) api.nvEncDestroyBitstreamBuffer(enc, s.out);
-			drop_event(s.ev);
-		}
+		for (auto &s : slots) drop(*s);
 		api.nvEncDestroyEncoder(enc);
 	}
 	enc = nullptr;
-	slots.clear();
+	if (!keep) slots.clear();
 	if (mt) { mt->Release(); mt = nullptr; }
 	if (ctx) { ctx->Release(); ctx = nullptr; }
 	if (dev) { dev->Release(); dev = nullptr; }
 }
 
+void forget(void *key)
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	for (size_t i = 0; i < slots.size(); ++i) {
+		if (slots[i]->key != key) continue;
+		wait_collectors();
+		if (enc) { finish(*slots[i], 200); drop(*slots[i]); }
+		slots.erase(slots.begin() + (ptrdiff_t)i);
+		return;
+	}
+}
+size_t buffers()
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	return slots.size();
+}
+
 int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
-	close();
+	close(true);        // pictures from a session before this one can still be collected
 	HMODULE m = GetModuleHandleA("nvEncodeAPI64.dll");     // Steam Link has it loaded
 	typedef NVENCSTATUS(NVENCAPI *Create)(NV_ENCODE_API_FUNCTION_LIST *);
 	Create create = m ? reinterpret_cast<Create>(reinterpret_cast<void *>(GetProcAddress(m, "NvEncodeAPICreateInstance"))) : nullptr;
@@ -169,7 +249,7 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	dev = d; dev->AddRef();
 	dev->GetImmediateContext(&ctx);
 	if (FAILED(ctx->QueryInterface(__uuidof(ID3D11Multithread), (void **)&mt))) mt = nullptr;
-	auto stop = [&](const char *what, NVENCSTATUS s) { int x = fail(err, en, what, s); close(); return x; };
+	auto stop = [&](const char *what, NVENCSTATUS s) { int x = fail(err, en, what, s); close(true); return x; };
 
 	uint32_t count = 0, got = 0;
 	api.nvEncGetEncodeGUIDCount(enc, &count);
@@ -232,7 +312,6 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	set_rate(r);
 	n = api.nvEncInitializeEncoder(enc, &ip);
 	if (n != NV_ENC_SUCCESS) return stop("AV1 encoder refused Steam Link's settings", n);
-	slots.reserve(64);
 	relay.start();
 	return 0;
 }
@@ -259,17 +338,26 @@ int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 		idr |= size;
 	}
 	if (!pic.event) { snprintf(err, en, "Steam Link doesn't wait for frames with an event"); return -1; }
-	Slot *s = nullptr;
-	for (Slot &c : slots) if (c.key == key) s = &c;
+	Slot *s = find(key);
 	if (!s) {
-		if (slots.size() >= 64) { snprintf(err, en, "too many bitstream buffers"); return -1; }
-		slots.emplace_back();
-		s = &slots.back();
+		while (slots.size() >= kKeep) {      // the longest unused one goes
+			size_t old = slots.size();
+			for (size_t i = 0; i < slots.size(); ++i)
+				if (!slots[i]->waiting && !slots[i]->locked && (old == slots.size() || slots[i]->used < slots[old]->used)) old = i;
+			if (old == slots.size()) break;
+			drop(*slots[old]);
+			slots.erase(slots.begin() + (ptrdiff_t)old);
+		}
+		if (slots.size() >= 64) { snprintf(err, en, "too many bitstream buffers in use"); return -1; }
+		slots.push_back(std::make_shared<Slot>());
+		s = slots.back().get();
 		s->key = key;
+	}
+	if (!s->out) {
 		NV_ENC_CREATE_BITSTREAM_BUFFER cb = {};
 		cb.version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
 		n = api.nvEncCreateBitstreamBuffer(enc, &cb);
-		if (n != NV_ENC_SUCCESS) { slots.pop_back(); return fail(err, en, "no bitstream buffer", n); }
+		if (n != NV_ENC_SUCCESS) return fail(err, en, "no bitstream buffer", n);
 		s->out = cb.bitstreamBuffer;
 		s->ev = CreateEventA(nullptr, FALSE, FALSE, nullptr);
 		NV_ENC_EVENT_PARAMS ep = {};
@@ -278,15 +366,16 @@ int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 		n = s->ev ? api.nvEncRegisterAsyncEvent(enc, &ep) : NV_ENC_ERR_OUT_OF_MEMORY;
 		if (n != NV_ENC_SUCCESS) {
 			const int x = fail(err, en, "our event was refused", n);
+			if (s->ev) { CloseHandle(s->ev); s->ev = nullptr; }
 			api.nvEncDestroyBitstreamBuffer(enc, s->out);
-			if (s->ev) CloseHandle(s->ev);
-			slots.pop_back();
+			s->out = nullptr;
 			return x;
 		}
 	}
-	if (s->locked) { api.nvEncUnlockBitstream(enc, s->out); s->locked = false; }
 	if (s->mapped) { api.nvEncUnmapInputResource(enc, s->mapped); s->mapped = nullptr; }
-	s->waiting = false;
+	s->waiting = s->locked = false;
+	s->ready = false;
+	s->used = ++pictures;
 
 	D3D11_TEXTURE2D_DESC d;
 	src->GetDesc(&d);
@@ -352,48 +441,41 @@ int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 bool owns(void *key)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
-	for (Slot &s : slots) if (s.key == key) return s.waiting || s.locked;
-	return false;
+	const Slot *s = find(key);
+	return s && (s->waiting || s->locked);
 }
 
 int lock(void *key, bool nowait, Locked *o)
 {
-	NV_ENC_OUTPUT_PTR out = nullptr;
-	void *e = nullptr;
+	std::shared_ptr<Slot> s;
+	bool ready;
 	{
 		std::lock_guard<std::recursive_mutex> lk(mx);
-		for (Slot &s : slots) if (s.key == key && s.waiting) out = s.out;
-		e = enc;
+		for (auto &c : slots) if (c->key == key) s = c;
+		if (!s || !s->waiting) return -1;
+		ready = s->ready;
+		if (!ready && !enc) return -1;       // its session closed before it was done
+		if (!ready) ++collecting;            // keeps the session open meanwhile
 	}
-	if (!out || !e) return -1;
-	NV_ENC_LOCK_BITSTREAM lb = {};
-	lb.version = NV_ENC_LOCK_BITSTREAM_VER;
-	lb.doNotWait = nowait ? 1 : 0;
-	lb.outputBitstream = out;
-	NVENCSTATUS n = api.nvEncLockBitstream(e, &lb);        // not under our lock: it may wait
-	if (n != NV_ENC_SUCCESS) return (int)n;
+	if (!ready) {
+		const NVENCSTATUS n = collect(*s, nowait);
+		--collecting;
+		if (n != NV_ENC_SUCCESS) return (int)n;
+	}
 	std::lock_guard<std::recursive_mutex> lk(mx);
-	for (Slot &s : slots) if (s.key == key) {
-		s.waiting = false; s.locked = true;
-		if (s.mapped) { api.nvEncUnmapInputResource(enc, s.mapped); s.mapped = nullptr; }
-		if (!s.tail.empty()) {        // into our own memory: NVENC's buffer isn't ours to write behind
-			const uint8_t *d = static_cast<const uint8_t *>(lb.bitstreamBufferPtr);
-			s.data.assign(d, d + lb.bitstreamSizeInBytes);
-			s.data.insert(s.data.end(), s.tail.begin(), s.tail.end());
-			lb.bitstreamBufferPtr = s.data.data();
-			lb.bitstreamSizeInBytes = (uint32_t)s.data.size();
-		}
-	}
-	*o = {lb.frameIdx, lb.bitstreamSizeInBytes, (uint32_t)lb.pictureType, lb.frameAvgQP, lb.outputTimeStamp,
-	      lb.bitstreamBufferPtr};
+	s->waiting = false; s->ready = false; s->locked = true;
+	if (s->mapped) { api.nvEncUnmapInputResource(enc, s->mapped); s->mapped = nullptr; }
+	*o = s->res;
 	return 0;
 }
 
 int unlock(void *key)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
-	for (Slot &s : slots) if (s.key == key && s.locked) { s.locked = false; return (int)api.nvEncUnlockBitstream(enc, s.out); }
-	return -1;
+	Slot *s = find(key);
+	if (!s || !s->locked) return -1;
+	s->locked = false;
+	return 0;
 }
 
 int invalidate(uint64_t ts)

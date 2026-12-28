@@ -30,5 +30,7 @@ bool owns(void *key);                          // a picture of ours is waiting u
 int lock(void *key, bool nowait, Locked *out);
 int unlock(void *key);
 int invalidate(uint64_t timestamp);
-void close();
+void close(bool keep = false);                 // keep: pictures on their way are finished and can still be collected
+void forget(void *key);                        // Steam Link destroyed this bitstream buffer
+size_t buffers();
 }
