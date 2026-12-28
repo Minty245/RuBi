@@ -1,0 +1,342 @@
+// RuBi's own AV1 encoder (see av1_enc.h).
+// Steam Link's NVENC session stays open but idle. Its pictures are copied into our textures and encoded here with Steam
+// Link's own settings (P2, ultra-low latency, VBR, its bitrate and buffer, no regular keyframes), and our session signals
+// the event Steam Link already waits on.
+#include <windows.h>
+#include <initguid.h>
+#include "../third_party/nvenc12/nvEncodeAPI.h"
+#include "av1_enc.h"
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <vector>
+
+namespace av1 {
+namespace {
+struct Slot {
+	void *key = nullptr;
+	ID3D11Texture2D *tex = nullptr;
+	D3D11_TEXTURE2D_DESC desc = {};
+	NV_ENC_REGISTERED_PTR reg = nullptr;
+	NV_ENC_INPUT_PTR mapped = nullptr;
+	NV_ENC_OUTPUT_PTR out = nullptr;
+	bool waiting = false, locked = false;
+	double t0 = 0;
+};
+NV_ENCODE_API_FUNCTION_LIST api;
+void *enc = nullptr;
+ID3D11Device *dev = nullptr;
+ID3D11DeviceContext *ctx = nullptr;
+ID3D11Multithread *mt = nullptr;
+NV_ENC_CONFIG cfg;
+NV_ENC_INITIALIZE_PARAMS ip;
+Rate last = {};
+std::vector<Slot> slots;         // one per bitstream buffer of Steam Link's; guarded by mx
+std::vector<void *> events;
+std::recursive_mutex mx;
+
+double now_ms()
+{
+	static LARGE_INTEGER f = {};
+	if (!f.QuadPart) QueryPerformanceFrequency(&f);
+	LARGE_INTEGER t;
+	QueryPerformanceCounter(&t);
+	return 1000.0 * (double)t.QuadPart / (double)f.QuadPart;
+}
+
+int fail(char *err, size_t en, const char *what, NVENCSTATUS r)
+{
+	const char *m = enc && api.nvEncGetLastErrorString ? api.nvEncGetLastErrorString(enc) : nullptr;
+	snprintf(err, en, "%s (%d%s%s)", what, (int)r, m && *m ? ": " : "", m ? m : "");
+	return r ? (int)r : -1;
+}
+
+void set_rate(const Rate &r)
+{
+	ip.encodeWidth = ip.darWidth = r.w;
+	ip.encodeHeight = ip.darHeight = r.h;
+	ip.frameRateNum = r.fps_num; ip.frameRateDen = r.fps_den ? r.fps_den : 1;
+	cfg.rcParams.averageBitRate = r.avg;
+	cfg.rcParams.maxBitRate = r.max;
+	cfg.rcParams.vbvBufferSize = r.vbv;
+	cfg.rcParams.vbvInitialDelay = 0;
+	last = r;
+}
+
+void drop_input(Slot &s)
+{
+	if (s.mapped) { api.nvEncUnmapInputResource(enc, s.mapped); s.mapped = nullptr; }
+	if (s.reg) { api.nvEncUnregisterResource(enc, s.reg); s.reg = nullptr; }
+	if (s.tex) { s.tex->Release(); s.tex = nullptr; }
+}
+}   // namespace
+
+bool is_open() { return enc != nullptr; }
+
+void close()
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	if (enc) {
+		for (Slot &s : slots) {
+			if (s.locked) api.nvEncUnlockBitstream(enc, s.out);
+			drop_input(s);
+			if (s.out) api.nvEncDestroyBitstreamBuffer(enc, s.out);
+		}
+		for (void *e : events) {
+			NV_ENC_EVENT_PARAMS ep = {};
+			ep.version = NV_ENC_EVENT_PARAMS_VER;
+			ep.completionEvent = e;
+			api.nvEncUnregisterAsyncEvent(enc, &ep);
+		}
+		api.nvEncDestroyEncoder(enc);
+	}
+	enc = nullptr;
+	slots.clear();
+	events.clear();
+	if (mt) { mt->Release(); mt = nullptr; }
+	if (ctx) { ctx->Release(); ctx = nullptr; }
+	if (dev) { dev->Release(); dev = nullptr; }
+}
+
+int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	close();
+	HMODULE m = GetModuleHandleA("nvEncodeAPI64.dll");     // Steam Link has it loaded
+	typedef NVENCSTATUS(NVENCAPI *Create)(NV_ENCODE_API_FUNCTION_LIST *);
+	Create create = m ? reinterpret_cast<Create>(reinterpret_cast<void *>(GetProcAddress(m, "NvEncodeAPICreateInstance"))) : nullptr;
+	if (!create) return fail(err, en, "nvEncodeAPI64.dll not found", NV_ENC_ERR_NO_ENCODE_DEVICE);
+	memset(&api, 0, sizeof(api));
+	api.version = NV_ENCODE_API_FUNCTION_LIST_VER;
+	NVENCSTATUS n = create(&api);
+	if (n != NV_ENC_SUCCESS) return fail(err, en, "this NVIDIA driver has no NVENC 12", n);
+
+	NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS op = {};
+	op.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
+	op.deviceType = NV_ENC_DEVICE_TYPE_DIRECTX;
+	op.device = d;
+	op.apiVersion = NVENCAPI_VERSION;
+	n = api.nvEncOpenEncodeSessionEx(&op, &enc);
+	if (n != NV_ENC_SUCCESS) {
+		int x = fail(err, en, "could not open a second encoder", n);
+		if (enc) api.nvEncDestroyEncoder(enc);
+		enc = nullptr;
+		return x;
+	}
+	dev = d; dev->AddRef();
+	dev->GetImmediateContext(&ctx);
+	if (FAILED(ctx->QueryInterface(__uuidof(ID3D11Multithread), (void **)&mt))) mt = nullptr;
+	auto stop = [&](const char *what, NVENCSTATUS s) { int x = fail(err, en, what, s); close(); return x; };
+
+	uint32_t count = 0, got = 0;
+	api.nvEncGetEncodeGUIDCount(enc, &count);
+	std::vector<GUID> guids(count ? count : 1);
+	api.nvEncGetEncodeGUIDs(enc, guids.data(), count, &got);
+	bool have = false;
+	for (uint32_t i = 0; i < got && i < count; ++i) have |= !memcmp(&guids[i], &NV_ENC_CODEC_AV1_GUID, sizeof(GUID));
+	if (!have) return stop("this graphics card has no AV1 encoder (RTX 40 or newer needed)", NV_ENC_ERR_UNSUPPORTED_DEVICE);
+
+	NV_ENC_PRESET_CONFIG pc = {};
+	pc.version = NV_ENC_PRESET_CONFIG_VER;
+	pc.presetCfg.version = NV_ENC_CONFIG_VER;
+	n = api.nvEncGetEncodePresetConfigEx(enc, NV_ENC_CODEC_AV1_GUID, NV_ENC_PRESET_P2_GUID, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &pc);
+	if (n != NV_ENC_SUCCESS) return stop("no AV1 preset", n);
+	cfg = pc.presetCfg;
+	cfg.version = NV_ENC_CONFIG_VER;
+	cfg.profileGUID = NV_ENC_AV1_PROFILE_MAIN_GUID;
+	cfg.gopLength = NVENC_INFINITE_GOPLENGTH;
+	cfg.frameIntervalP = 1;
+	cfg.rcParams.version = NV_ENC_RC_PARAMS_VER;
+	cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_VBR;
+	cfg.rcParams.multiPass = o.two_pass ? NV_ENC_TWO_PASS_QUARTER_RESOLUTION : NV_ENC_MULTI_PASS_DISABLED;
+	cfg.rcParams.enableAQ = o.aq ? 1 : 0;
+	cfg.rcParams.aqStrength = o.aq ? (uint32_t)o.aq_strength : 0;
+	cfg.rcParams.enableTemporalAQ = 0;
+	cfg.rcParams.enableLookahead = 0;
+	cfg.rcParams.lookaheadDepth = 0;
+	cfg.rcParams.zeroReorderDelay = 1;
+	NV_ENC_CONFIG_AV1 &a = cfg.encodeCodecConfig.av1Config;
+	a.level = NV_ENC_LEVEL_AV1_AUTOSELECT;
+	a.tier = NV_ENC_TIER_AV1_1;
+	a.outputAnnexBFormat = 0;
+	a.repeatSeqHdr = 1;
+	a.chromaFormatIDC = 1;
+	a.inputPixelBitDepthMinus8 = 2;
+	a.pixelBitDepthMinus8 = 2;
+	a.idrPeriod = NVENC_INFINITE_GOPLENGTH;
+	a.enableCustomTileConfig = 0;
+	a.numTileColumns = 1;
+	a.numTileRows = 4;
+	a.colorPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+	a.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+	a.matrixCoefficients = NV_ENC_VUI_MATRIX_COEFFS_BT709;
+	a.colorRange = 1;
+
+	memset(&ip, 0, sizeof(ip));
+	ip.version = NV_ENC_INITIALIZE_PARAMS_VER;
+	ip.encodeGUID = NV_ENC_CODEC_AV1_GUID;
+	ip.presetGUID = NV_ENC_PRESET_P2_GUID;
+	ip.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
+	ip.enableEncodeAsync = 1;
+	ip.enablePTD = 1;
+	ip.maxEncodeWidth = o.max_w > r.w ? o.max_w : r.w;
+	ip.maxEncodeHeight = o.max_h > r.h ? o.max_h : r.h;
+	ip.encodeConfig = &cfg;
+	set_rate(r);
+	n = api.nvEncInitializeEncoder(enc, &ip);
+	if (n != NV_ENC_SUCCESS) return stop("AV1 encoder refused Steam Link's settings", n);
+	slots.reserve(64);
+	return 0;
+}
+
+int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t frame_idx, uint64_t timestamp,
+           uint64_t duration, bool idr, char *err, size_t en)
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	if (!enc) { snprintf(err, en, "not open"); return -1; }
+	NVENCSTATUS n;
+	if (memcmp(&r, &last, sizeof(r))) {
+		const bool size = r.w != last.w || r.h != last.h;
+		if (r.w > ip.maxEncodeWidth || r.h > ip.maxEncodeHeight) { snprintf(err, en, "%ux%u is bigger than the encoder was set up for", r.w, r.h); return -1; }
+		set_rate(r);
+		NV_ENC_RECONFIGURE_PARAMS rp = {};
+		rp.version = NV_ENC_RECONFIGURE_PARAMS_VER;
+		rp.reInitEncodeParams = ip;
+		rp.resetEncoder = size;
+		rp.forceIDR = size;
+		n = api.nvEncReconfigureEncoder(enc, &rp);
+		if (n != NV_ENC_SUCCESS) return fail(err, en, "changing the bitrate or size failed", n);
+		idr |= size;
+	}
+	if (event) {
+		bool known = false;
+		for (void *e : events) known |= e == event;
+		if (!known) {
+			NV_ENC_EVENT_PARAMS ep = {};
+			ep.version = NV_ENC_EVENT_PARAMS_VER;
+			ep.completionEvent = event;
+			n = api.nvEncRegisterAsyncEvent(enc, &ep);
+			if (n != NV_ENC_SUCCESS) return fail(err, en, "Steam Link's event was refused", n);
+			events.push_back(event);
+		}
+	}
+	Slot *s = nullptr;
+	for (Slot &c : slots) if (c.key == key) s = &c;
+	if (!s) {
+		if (slots.size() >= 64) { snprintf(err, en, "too many bitstream buffers"); return -1; }
+		slots.emplace_back();
+		s = &slots.back();
+		s->key = key;
+		NV_ENC_CREATE_BITSTREAM_BUFFER cb = {};
+		cb.version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
+		n = api.nvEncCreateBitstreamBuffer(enc, &cb);
+		if (n != NV_ENC_SUCCESS) { slots.pop_back(); return fail(err, en, "no bitstream buffer", n); }
+		s->out = cb.bitstreamBuffer;
+	}
+	if (s->locked) { api.nvEncUnlockBitstream(enc, s->out); s->locked = false; }
+	if (s->mapped) { api.nvEncUnmapInputResource(enc, s->mapped); s->mapped = nullptr; }
+	s->waiting = false;
+
+	D3D11_TEXTURE2D_DESC d;
+	src->GetDesc(&d);
+	if (!s->tex || d.Width != s->desc.Width || d.Height != s->desc.Height || d.Format != s->desc.Format) {
+		drop_input(*s);
+		s->desc = d;
+		D3D11_TEXTURE2D_DESC c = d;
+		c.MipLevels = 1; c.ArraySize = 1; c.Usage = D3D11_USAGE_DEFAULT; c.CPUAccessFlags = 0; c.MiscFlags = 0;
+		HRESULT hr = dev->CreateTexture2D(&c, nullptr, &s->tex);
+		if (FAILED(hr)) { s->tex = nullptr; snprintf(err, en, "no input texture (0x%08lx)", (unsigned long)hr); return -1; }
+		NV_ENC_REGISTER_RESOURCE rr = {};
+		rr.version = NV_ENC_REGISTER_RESOURCE_VER;
+		rr.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX;
+		rr.width = d.Width; rr.height = d.Height;
+		rr.resourceToRegister = s->tex;
+		rr.bufferFormat = NV_ENC_BUFFER_FORMAT_YUV420_10BIT;
+		rr.bufferUsage = NV_ENC_INPUT_IMAGE;
+		n = api.nvEncRegisterResource(enc, &rr);
+		if (n != NV_ENC_SUCCESS) { drop_input(*s); return fail(err, en, "input texture refused", n); }
+		s->reg = rr.registeredResource;
+	}
+	s->t0 = now_ms();
+	if (mt) mt->Enter();
+	ctx->CopyResource(s->tex, src);
+	if (mt) mt->Leave();
+	NV_ENC_MAP_INPUT_RESOURCE mr = {};
+	mr.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
+	mr.registeredResource = s->reg;
+	n = api.nvEncMapInputResource(enc, &mr);
+	if (n != NV_ENC_SUCCESS) return fail(err, en, "input texture could not be mapped", n);
+	s->mapped = mr.mappedResource;
+
+	NV_ENC_PIC_PARAMS p = {};
+	p.version = NV_ENC_PIC_PARAMS_VER;
+	p.inputWidth = r.w; p.inputHeight = r.h; p.inputPitch = r.w;
+	p.encodePicFlags = idr ? (NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS) : 0;
+	p.frameIdx = frame_idx;
+	p.inputTimeStamp = timestamp;
+	p.inputDuration = duration;
+	p.inputBuffer = s->mapped;
+	p.outputBitstream = s->out;
+	p.completionEvent = event;
+	p.bufferFmt = mr.mappedBufferFmt;
+	p.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+	p.codecPicParams.av1PicParams.numTileColumns = cfg.encodeCodecConfig.av1Config.numTileColumns;
+	p.codecPicParams.av1PicParams.numTileRows = cfg.encodeCodecConfig.av1Config.numTileRows;
+	n = api.nvEncEncodePicture(enc, &p);
+	if (n != NV_ENC_SUCCESS) {
+		int x = fail(err, en, "encoding failed", n);
+		api.nvEncUnmapInputResource(enc, s->mapped);
+		s->mapped = nullptr;
+		return x;
+	}
+	s->waiting = true;
+	return 0;
+}
+
+bool owns(void *key)
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	for (Slot &s : slots) if (s.key == key) return s.waiting || s.locked;
+	return false;
+}
+
+int lock(void *key, bool nowait, Locked *o)
+{
+	NV_ENC_OUTPUT_PTR out = nullptr;
+	void *e = nullptr;
+	double t0 = 0;
+	{
+		std::lock_guard<std::recursive_mutex> lk(mx);
+		for (Slot &s : slots) if (s.key == key && s.waiting) { out = s.out; t0 = s.t0; }
+		e = enc;
+	}
+	if (!out || !e) return -1;
+	NV_ENC_LOCK_BITSTREAM lb = {};
+	lb.version = NV_ENC_LOCK_BITSTREAM_VER;
+	lb.doNotWait = nowait ? 1 : 0;
+	lb.outputBitstream = out;
+	NVENCSTATUS n = api.nvEncLockBitstream(e, &lb);        // not under our lock: it may wait
+	if (n != NV_ENC_SUCCESS) return (int)n;
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	for (Slot &s : slots) if (s.key == key) {
+		s.waiting = false; s.locked = true;
+		if (s.mapped) { api.nvEncUnmapInputResource(enc, s.mapped); s.mapped = nullptr; }
+	}
+	*o = {lb.frameIdx, lb.bitstreamSizeInBytes, (uint32_t)lb.pictureType, lb.frameAvgQP, lb.outputTimeStamp,
+	      lb.bitstreamBufferPtr, now_ms() - t0};
+	return 0;
+}
+
+int unlock(void *key)
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	for (Slot &s : slots) if (s.key == key && s.locked) { s.locked = false; return (int)api.nvEncUnlockBitstream(enc, s.out); }
+	return -1;
+}
+
+int invalidate(uint64_t ts)
+{
+	std::lock_guard<std::recursive_mutex> lk(mx);
+	return enc ? (int)api.nvEncInvalidateRefFrames(enc, ts) : -1;
+}
+}   // namespace av1

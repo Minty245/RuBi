@@ -20,7 +20,7 @@ rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT/driver/rubi/bin/win64"
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -static-libgcc -static-libstdc++ \
     -Ipc/third_party/nvenc -Ipc/third_party/openvr -Wall -Wno-unknown-pragmas \
-    -DRUBI_VERSION=\"$VERSION\" pc/driver/rubi.cpp -o "$OUT/driver/rubi/bin/win64/driver_rubi.dll" -luuid -lpsapi
+    -DRUBI_VERSION=\"$VERSION\" pc/driver/rubi.cpp pc/driver/av1_enc.cpp -o "$OUT/driver/rubi/bin/win64/driver_rubi.dll" -luuid -lpsapi
 cp pc/driver/driver.vrdrivermanifest "$OUT/driver/rubi/"
 
 # App

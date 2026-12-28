@@ -38,6 +38,7 @@
 #include <thread>
 #include <vector>
 
+#include "av1_enc.h"
 #include "nvEncodeAPI.h"
 #include "openvr_driver.h"
 #include "vrlink_patch.h"
@@ -133,6 +134,7 @@ struct Settings {
 	int adaptive = 0; float adaptive_strength = 1.0f;
 	int preset = 0, gpu_priority = 0;
 	float multiplier = 1.0f;   // 1.0.0
+	int av1 = 0;               // codec=av1 (1.1 test): next stream start
 };
 static Settings g_set;
 
@@ -168,6 +170,7 @@ static void settings_poll()
 			if (!strcmp(k, "mode"))
 				s.mode = !strncmp(v, "444f", 4) || !strncmp(v, "444F", 4) ? kMode444f : !strncmp(v, "444", 3) ? kMode444
 				       : !strncmp(v, "off", 3) ? -1 : kMode422;
+			else if (!strcmp(k, "codec")) s.av1 = !_strnicmp(v, "av1", 3);
 			else if (!strcmp(k, "luma_adjust")) s.luma_adjust = atoi(v) != 0;
 			else if (!strcmp(k, "colour_qp") || !strcmp(k, "color_qp")) s.colour_qp = std::max(-10, std::min(20, atoi(v)));
 			else if (!strcmp(k, "faster_recovery")) s.faster_recovery = atoi(v) != 0;
@@ -187,6 +190,7 @@ static void settings_poll()
 	rubi_log("[RuBi] settings%s: mode %s, luma adjustment %s, colour QP offset %+d", has ? "" : " (no settings.txt: defaults)",
 	         s.mode < 0 ? "off (stock 4:2:0)" : mode_name(s.mode), s.luma_adjust ? "on" : "off",
 	         s.colour_qp);
+	if (s.av1) rubi_log("[RuBi]   codec AV1 (test, plain 4:2:0: colour modes and RuBi AQ wait; from the next stream)");
 	if (s.adaptive) rubi_log("[RuBi]   RuBi adaptive quantisation on, strength %.2f", s.adaptive_strength);
 	if (s.multiplier != 1.0f) rubi_log("[RuBi]   bitrate multiplier %.2fx (live)", s.multiplier);
 	if (s.preset || s.gpu_priority) {
@@ -251,6 +255,8 @@ static PNVENCMAPINPUTRESOURCE g_map;
 static PNVENCUNMAPINPUTRESOURCE g_unmap;
 static PNVENCDESTROYENCODER g_destroy;
 static PNVENCGETLASTERROR g_lasterr;
+static PNVENCUNLOCKBITSTREAM g_unlock;           // AV1
+static PNVENCINVALIDATEREFFRAMES g_invalidate;   // AV1
 static std::atomic<bool> g_active{false};   // decided when the function list is patched
 
 // vrlink's input textures: registered -> mapped handle -> texture
@@ -1129,10 +1135,111 @@ static NVENCSTATUS reconf_rc(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
 	return reconf_mul(encoder, &q);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// AV1 (test): Steam Link's HEVC session stays open but idle; its pictures go to RuBi's own AV1 session (av1_enc.cpp),
+// and Steam Link gets the AV1 data when it collects its frame. The headset part switches the decoder when it sees AV1.
+// ---------------------------------------------------------------------------------------------------------------
+static struct {
+	bool want = false, live = false;     // want: this stream should be AV1; live: AV1 frames are being sent
+	void *encoder = nullptr;             // Steam Link's session it stands in for
+	av1::Rate rate = {};
+	uint32_t max_w = 0, max_h = 0;
+	bool idr = false;
+	uint64_t frames = 0, bytes = 0, keys = 0;
+	double ms_sum = 0, ms_max = 0, t_log = 0;
+} g_av1;
+
+static void av1_note_params(const NV_ENC_INITIALIZE_PARAMS &ip)
+{
+	av1::Rate &r = g_av1.rate;
+	r.w = ip.encodeWidth; r.h = ip.encodeHeight; r.fps_num = ip.frameRateNum; r.fps_den = ip.frameRateDen;
+	if (const NV_ENC_CONFIG *c = ip.encodeConfig) {
+		const double m = mul_now();
+		r.avg = mul_u32(c->rcParams.averageBitRate, m);
+		r.max = mul_u32(c->rcParams.maxBitRate, m);
+		r.vbv = mul_u32(c->rcParams.vbvBufferSize, m);
+	}
+}
+
+static void av1_stop(const char *why)
+{
+	if (g_av1.want || g_av1.live) rubi_log("[RuBi] AV1 off for this stream: %s", why);
+	g_av1.want = g_av1.live = false;
+}
+
+// true: the picture went to the AV1 encoder (r = what to tell Steam Link)
+static bool av1_encode(void *encoder, NV_ENC_PIC_PARAMS *p, NVENCSTATUS &r)
+{
+	if (!g_av1.want || g_av1.encoder != encoder || !p || p->version != NV_ENC_PIC_PARAMS_VER || !p->inputBuffer) return false;
+	char err[256] = "";
+	if (p->bufferFmt != NV_ENC_BUFFER_FORMAT_YUV420_10BIT) { av1_stop("Steam Link streams in 8-bit"); return false; }
+	void *tex = nullptr;
+	{
+		std::lock_guard<std::mutex> lk(g_mx);
+		for (auto &t : g_vrtex) if (t.mapped == p->inputBuffer) { tex = t.tex; break; }
+	}
+	if (!tex) { av1_stop("Steam Link's picture was not found"); return false; }
+	auto *src = static_cast<ID3D11Texture2D *>(tex);
+	av1::Rate q = g_av1.rate;
+	q.w = p->inputWidth; q.h = p->inputHeight;
+	if (!av1::is_open()) {
+		if (!q.avg || !q.max) return false;   // no bitrate from Steam Link yet
+		av1::Options o = {g_set.two_pass != 0, g_set.aq != 0, g_set.aq_strength, g_av1.max_w, g_av1.max_h};
+		ID3D11Device *dev = nullptr;
+		src->GetDevice(&dev);
+		const int e = av1::open(dev, q, o, err, sizeof(err));
+		if (dev) dev->Release();
+		if (e) { rubi_log("[RuBi] AV1: %s", err); av1_stop("staying on HEVC"); return false; }
+		rubi_log("[RuBi] AV1 encoder ready: %ux%u (max %ux%u), avg %.1f max %.1f Mbps, 4 tiles, two-pass %s, NVENC AQ %s", q.w, q.h,
+		         o.max_w, o.max_h, q.avg / 1e6, q.max / 1e6, o.two_pass ? "on" : "off", o.aq ? "on" : "off");
+		g_av1.frames = g_av1.bytes = g_av1.keys = 0;
+		g_av1.ms_sum = g_av1.ms_max = 0; g_av1.t_log = now_ms();
+	}
+	// The headset changes its decoder over on the first picture; pictures already on their way may be lost, so a few more
+	// keyframes follow in the first second or two.
+	const uint64_t n = g_av1.frames;
+	const bool idr = g_av1.idr || n == 0 || n == 20 || n == 60 || n == 180 ||
+	                 (p->encodePicFlags & (NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_FORCEINTRA));
+	const int e = av1::encode(src, p->outputBitstream, p->completionEvent, q, p->frameIdx, p->inputTimeStamp, p->inputDuration,
+	                          idr, err, sizeof(err));
+	if (e) {
+		rubi_log("[RuBi] AV1: %s", err);
+		av1_stop(n ? "it failed while streaming: restart the stream (the headset still expects AV1)" : "staying on HEVC");
+		p->encodePicFlags |= NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
+		return false;
+	}
+	g_av1.idr = false;
+	g_av1.live = true;
+	g_av1.frames++;
+	if (idr) g_av1.keys++;
+	if (n == 0) rubi_log("[RuBi] AV1 is live: Steam Link sends AV1 from here on");
+	r = NV_ENC_SUCCESS;
+	return true;
+}
+
+static NVENCSTATUS NVENCAPI hook_Unlock(void *encoder, NV_ENC_OUTPUT_PTR out)
+{
+	if (g_av1.encoder == encoder && av1::owns(out)) return (NVENCSTATUS)av1::unlock(out);
+	return g_unlock(encoder, out);
+}
+
+static NVENCSTATUS NVENCAPI hook_Invalidate(void *encoder, uint64_t ts)
+{
+	if (g_av1.live && g_av1.encoder == encoder) return (NVENCSTATUS)av1::invalidate(ts);
+	return g_invalidate(encoder, ts);
+}
+
 static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
 {
 	if (p && p->version == NV_ENC_RECONFIGURE_PARAMS_VER && (p->resetEncoder || p->forceIDR))
 		mul_brake(p->resetEncoder ? "Steam Link reset the encoder" : "Steam Link asked for a keyframe");
+	if (g_av1.want && g_av1.encoder == encoder && p && p->version == NV_ENC_RECONFIGURE_PARAMS_VER) {
+		settings_poll();
+		av1_note_params(p->reInitEncodeParams);
+		if (p->resetEncoder || p->forceIDR) g_av1.idr = true;
+		if (g_av1.live) return NV_ENC_SUCCESS;    // the idle HEVC session doesn't need it
+		return g_reconf(encoder, p);              // not live yet: Steam Link's own call, unpacked
+	}
 	if (!g_active.load() || g.failed || !p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER)
 		return reconf_rc(encoder, p);
 	settings_poll();
@@ -1355,6 +1462,10 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 		mul_brake("Steam Link asked for a keyframe");
 	vrl_patch::set(vrl_patch::kFasterRecovery, g_set.faster_recovery != 0, rubi_log);
 	vrl_patch::set(vrl_patch::kNoSlowReset, g_set.no_slow_reset != 0, rubi_log);
+	{
+		NVENCSTATUS r;
+		if (av1_encode(encoder, p, r)) return r;
+	}
 	// The atlas watch is normally set up when vrlink creates its device; if that happened before this driver was
 	// ready, set it up now (the atlas of the next stream will be found).
 	if (!g_orig_ct2d && g_active.load() && p && p->inputBuffer && !pyrowave_present()) {
@@ -1497,6 +1608,33 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 
 static NVENCSTATUS NVENCAPI hook_Lock(void *encoder, NV_ENC_LOCK_BITSTREAM *lb)
 {
+	if (lb && g_av1.encoder == encoder && av1::owns(lb->outputBitstream)) {
+		av1::Locked o = {};
+		const int e = av1::lock(lb->outputBitstream, lb->doNotWait, &o);
+		if (e) return e < 0 ? NV_ENC_ERR_GENERIC : (NVENCSTATUS)e;
+		lb->frameIdx = o.frame_idx;
+		lb->bitstreamSizeInBytes = o.bytes;
+		lb->bitstreamBufferPtr = o.data;
+		lb->pictureType = (NV_ENC_PIC_TYPE)o.pic_type;
+		lb->pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+		lb->frameAvgQP = o.avg_qp;
+		lb->outputTimeStamp = o.timestamp;
+		static uint64_t cnt; static uint64_t bytes; static double sum, mx, t0;
+		cnt++; bytes += o.bytes; sum += o.ms; mx = std::max(mx, o.ms);
+		const double now = now_ms();
+		if (cnt == 1 && o.bytes >= 8) {
+			const uint8_t *b = static_cast<const uint8_t *>(o.data);
+			rubi_log("[RuBi] AV1 first frame: %u bytes, starts %02x %02x %02x %02x", o.bytes, b[0], b[1], b[2], b[3]);
+		}
+		if (!t0) t0 = now;
+		if (now - t0 > 10000) {
+			rubi_log("[RuBi] AV1: %llu frames, %.0f fps, %.1f Mbps (Steam Link asks %.1f), encode %.2f ms avg %.2f max, %llu keyframes so far",
+			         (unsigned long long)cnt, cnt * 1000.0 / (now - t0), bytes * 8.0 / (now - t0) / 1000.0, g_av1.rate.avg / 1e6,
+			         sum / cnt, mx, (unsigned long long)g_av1.keys);
+			cnt = bytes = 0; sum = mx = 0; t0 = now; cnt = 1; bytes = o.bytes; sum = o.ms;
+		}
+		return NV_ENC_SUCCESS;
+	}
 	NVENCSTATUS r = g_lock(encoder, lb);
 	if (lb && g.encoder == encoder)
 		for (Slot &s : g.slot)
@@ -1542,6 +1680,17 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 	g_cfg_encoder = nullptr;
 	g_applied_mode = -1;
 	if (ip && ip->version == NV_ENC_INITIALIZE_PARAMS_VER) log_encoder_settings(*ip);
+	av1::close();
+	g_av1 = {};
+	if (g_set.av1 && g_active.load() && g_unlock && g_invalidate && ip && ip->version == NV_ENC_INITIALIZE_PARAMS_VER &&
+	    !memcmp(&ip->encodeGUID, &NV_ENC_CODEC_HEVC_GUID, sizeof(GUID))) {
+		g_av1.want = true;
+		g_av1.encoder = encoder;
+		g_av1.max_w = std::max(ip->maxEncodeWidth, ip->encodeWidth);
+		g_av1.max_h = std::max(ip->maxEncodeHeight, ip->encodeHeight);
+		av1_note_params(*ip);
+		rubi_log("[RuBi] this stream will be AV1 (if the card and Steam Link's settings allow it)");
+	}
 	// 0.4.0: two-pass / spatial AQ for this stream; 0.5.0: preset
 	g_rc = {g_active.load() && (g_set.two_pass || g_set.aq || g_set.preset), g_set.two_pass, g_set.aq,
 	        g_set.aq_strength, g_set.preset};
@@ -1568,6 +1717,11 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 
 static NVENCSTATUS NVENCAPI hook_Destroy(void *encoder)
 {
+	if (g_av1.encoder == encoder) {
+		if (av1::is_open()) rubi_log("[RuBi] AV1 encoder closed after %llu frames", (unsigned long long)g_av1.frames);
+		av1::close();
+		g_av1 = {};
+	}
 	if (g.encoder == encoder) {
 		release_slots(true);
 		rubi_log("[RuBi] encoder destroyed: our pictures released");
@@ -1613,6 +1767,8 @@ static NVENCSTATUS NVENCAPI hook_CreateInstance(NV_ENCODE_API_FUNCTION_LIST *lis
 	swap_entry(list->nvEncReconfigureEncoder, g_reconf, (PNVENCRECONFIGUREENCODER)hook_Reconfigure);
 	swap_entry(list->nvEncEncodePicture, g_encode, (PNVENCENCODEPICTURE)hook_Encode);
 	swap_entry(list->nvEncLockBitstream, g_lock, (PNVENCLOCKBITSTREAM)hook_Lock);
+	swap_entry(list->nvEncUnlockBitstream, g_unlock, (PNVENCUNLOCKBITSTREAM)hook_Unlock);
+	swap_entry(list->nvEncInvalidateRefFrames, g_invalidate, (PNVENCINVALIDATEREFFRAMES)hook_Invalidate);
 	swap_entry(list->nvEncRegisterResource, g_register, (PNVENCREGISTERRESOURCE)hook_Register);
 	swap_entry(list->nvEncMapInputResource, g_map, (PNVENCMAPINPUTRESOURCE)hook_Map);
 	swap_entry(list->nvEncDestroyEncoder, g_destroy, (PNVENCDESTROYENCODER)hook_Destroy);
