@@ -28,6 +28,7 @@ namespace {
 struct Def { const char *key; double value; const char *comment; };
 const Def kDefaults[] = {
     {"mode", 4, "off | 422 | 444f (4:4:4 Foveated, the default) | 444"},
+    {"codec", 0, "hevc | av1 (AV1 needs an RTX 40 series card or newer; next stream start)"},
     {"luma_adjust", 1, "4:2:2 only: corrects brightness for the headset's colour reconstruction"},
     {"colour_qp", 0, "quality offset for the packed colour (-10..20; positive = fewer bits for colour)"},
     {"multiplier", 1, "Steam Link's bitrate x this, 0.5..2.0 (live; above 1.0 can cause retransmits)"},
@@ -86,6 +87,7 @@ double parse_value(const std::string &k, const std::string &v)
         if (!strncmp(v.c_str(), "off", 3)) return -1;
         return 1;
     }
+    if (k == "codec") return !strncmp(v.c_str(), "av1", 3) || !strncmp(v.c_str(), "AV1", 3) ? 1 : 0;
     if (k == "preset") {
         int n = atoi(v.c_str() + (v[0] == 'p' || v[0] == 'P'));
         return n >= 1 && n <= 7 ? n : 0;
@@ -96,6 +98,7 @@ double parse_value(const std::string &k, const std::string &v)
 std::string value_text(const std::string &k, double v)
 {
     if (k == "mode") return v >= 3.5 ? "444f" : v >= 2.5 ? "444" : v < 0 ? "off" : "422";
+    if (k == "codec") return v > 0.5 ? "av1" : "hevc";
     char b[32];
     if (std::fabs(v - std::round(v)) < 1e-6) snprintf(b, sizeof(b), "%.0f", v);
     else snprintf(b, sizeof(b), "%.2f", v);
@@ -302,6 +305,15 @@ Status read_status(const fs::path &dir)
             if (e) s.mode = e + 2;
         } else if (strstr(l, "[RuBi] Steam Link's encoder: ")) {
             open = true;
+            s.av1 = false;      // a new stream; "AV1 is live" follows if it is one
+            s.av1_problem.clear();
+        } else if (strstr(l, "[RuBi] this stream will be AV1")) {
+            s.av1_problem.clear();
+        } else if (strstr(l, "[RuBi] AV1 is live")) {
+            s.av1 = true;
+        } else if ((m = strstr(l, "[RuBi] AV1 not used for this stream: "))) {
+            s.av1 = false;
+            s.av1_problem = m + strlen("[RuBi] AV1 not used for this stream: ");
         } else if (strstr(l, "[RuBi] encoder destroyed")) {
             open = false;
         } else if (strstr(l, "Steam Link Pyrowave is loaded in SteamVR")) {

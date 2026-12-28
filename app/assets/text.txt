@@ -37,6 +37,9 @@ card.encoder.title = Encoder
 card.encoder.description = Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade latency for quality. Options marked "next stream start" need the stream restarted (reconnect the Frame or restart SteamVR) before they do anything.
 
 # ---- Settings: name, description, latency tag (in the order they appear)
+setting.codec.name = AV1 (experimental)
+setting.codec.description = Sends the stream as AV1 instead of HEVC: a cleaner picture at the same bitrate. Works with every colour mode and RuBi AQ. Needs an RTX 40 series card or newer, and the headset part from this version (Headset page). Next stream start.
+setting.codec.latency = Latency: not measured yet
 setting.multiplier.name = Bitrate multiplier
 setting.multiplier.description = Multiplies Steam Link's own bitrate, with no file patches (the dongle's limit included). It follows Steam Link's target up and down, and after a lost frame it trims back towards 1.0x for a moment. Above 1.0 leaves less room for Steam Link's error correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Above about 1.5, Steam Link sends more than its own estimate of what the link can carry. Live.
 setting.multiplier.latency = Latency: not measured yet; above 1.0 can cause retransmits
@@ -123,6 +126,7 @@ warning.no_driver = The driver hasn't run yet. Start SteamVR with Steam Link: th
 warning.pyrowave = Steam Link Pyrowave is also installed and loaded, so RuBi is staying out of the way. Use one or the other: disable one of them in SteamVR's Startup / Shutdown > Manage Add-ons.
 notice.driver = Driver: {message}
 notice.fallback = {chosen} doesn't fit this {size} stream, so it's using {live} instead. Lower Steam Link's stream width to get {chosen} back.
+notice.av1 = AV1 isn't in use for this stream, it's HEVC: {reason}
 value.stock = Steam Link's normal 4:2:0
 status.streaming = Streaming
 status.not_streaming = Not streaming

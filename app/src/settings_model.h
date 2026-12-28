@@ -52,6 +52,8 @@ struct Status {
     bool pyrowave_conflict = false;  // "Steam Link Pyrowave is loaded in SteamVR: staying out"
     bool adaptive_ready = false;
     int pacing_on = 0;               // "[vrlink patch] ... on" lines since the last load
+    bool av1 = false;                // this stream is sent as AV1
+    std::string av1_problem;         // why it isn't although AV1 was chosen
     std::string notice;              // the last warning-type line, if any
 };
 Status read_status(const std::filesystem::path &dir);

@@ -100,6 +100,7 @@ const std::pair<const char *, const char *> kText[] = {
     {"warning.pyrowave", "Steam Link Pyrowave is also installed and loaded, so RuBi is staying out of the way. " "Use one or the other: disable one of them in SteamVR's Startup / Shutdown > Manage Add-ons."},
     {"notice.driver", "Driver: {message}"},
     {"notice.fallback", "{chosen} doesn't fit this {size} stream, so it's using {live} instead. Lower Steam Link's stream width to get {chosen} back."},
+    {"notice.av1", "AV1 isn't in use for this stream, it's HEVC: {reason}"},
     {"value.stock", "Steam Link's normal 4:2:0"},
     {"status.streaming", "Streaming"},
     {"status.not_streaming", "Not streaming"},
@@ -145,6 +146,9 @@ struct RowDef {
 };
 
 const RowDef kRows[] = {
+    {"codec", "AV1 (experimental)",
+     "Sends the stream as AV1 instead of HEVC: a cleaner picture at the same bitrate. Works with every colour mode and RuBi AQ. "
+     "Needs an RTX 40 series card or newer, and the headset part from this version (Headset page). Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"luma_adjust", "Luma adjustment",
      "Corrects each pixel's brightness for how the headset rebuilds colour, so saturated edges and thin coloured lines "
      "don't turn dark. Used with 4:2:2; costs no bitrate.", true, 0, 1, 1, Fmt::Int},
@@ -183,6 +187,7 @@ const RowDef kRows[] = {
 // Latency cost shown next to each setting (README "What each setting costs"): level none / low / mild / high / unknown
 struct CostDef { const char *key, *level, *text; };
 const CostDef kCosts[] = {
+    {"codec", "unknown", "Latency: not measured yet"},
     {"luma_adjust", "none", "Latency: none on its own"},
     {"colour_qp", "none", "Latency: none"},
     {"multiplier", "unknown", "Latency: not measured yet; above 1.0 can cause retransmits"},
@@ -223,7 +228,7 @@ struct CardDef {
 };
 const std::vector<CardDef> kCards = {
     {"quality", "picture", "Quality", "Optional, all off by default. RuBi AQ is the one to try first: it costs almost no time.",
-     {"multiplier", "adaptive", "two_pass", "aq", "aq_strength"}},
+     {"codec", "multiplier", "adaptive", "two_pass", "aq", "aq_strength"}},
     {"smoothness", "picture", "Smoothness",
      "Optional changes to Steam Link's own pacing, the same ones Steam Link Pyrowave offers, made in memory "
      "while Steam Link runs. If another tool already changes Steam Link's pacing, set these in one place only.",
@@ -407,7 +412,7 @@ struct App::Impl {
                          capture.valid ? ms : "", TK("stat.decode.note"), false});
         stats.push_back({TK("stat.stream.name"),
                          status.width ? fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height) : dash, "",
-                         status.live && !status.mode.empty() ? mode_label(status.mode) : TK("stat.stream.idle"),
+                         status.live && !status.mode.empty() ? (status.av1 ? "AV1 \xC2\xB7 " : "") + mode_label(status.mode) : TK("stat.stream.idle"),
                          false});
         latency_line = capture.valid
                            ? fill(TK("latency.line"),
@@ -440,6 +445,8 @@ struct App::Impl {
                                {"size", fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height)}});
             }
         }
+        if (notice.empty() && streaming && !status.av1_problem.empty())
+            notice = fill(TK("notice.av1"), {{"reason", status.av1_problem}});
         footer_title = streaming ? TK("status.streaming")
                      : status.log_found ? TK("status.not_streaming") : TK("status.no_driver");
         footer_sub = streaming ? (status.mode.empty() ? TK("status.streaming.note")

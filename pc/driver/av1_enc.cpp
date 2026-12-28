@@ -26,7 +26,7 @@ struct Slot {
 	NV_ENC_OUTPUT_PTR out = nullptr;
 	HANDLE ev = nullptr;             // ours, registered with our session
 	bool waiting = false, locked = false;
-	double t0 = 0;
+	std::vector<uint8_t> tail, data;  // the marker, and the picture with the marker behind it
 };
 
 // Passes our events on to Steam Link's, in the order the pictures went in (NVENC finishes them in that order).
@@ -78,15 +78,6 @@ Rate last = {};
 std::vector<Slot> slots;         // one per bitstream buffer of Steam Link's; guarded by mx
 Relay &relay = *new Relay;       // never destroyed: SteamVR can exit mid-stream, and a running std::thread's destructor aborts
 std::recursive_mutex mx;
-
-double now_ms()
-{
-	static LARGE_INTEGER f = {};
-	if (!f.QuadPart) QueryPerformanceFrequency(&f);
-	LARGE_INTEGER t;
-	QueryPerformanceCounter(&t);
-	return 1000.0 * (double)t.QuadPart / (double)f.QuadPart;
-}
 
 int fail(char *err, size_t en, const char *what, NVENCSTATUS r)
 {
@@ -191,7 +182,10 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	NV_ENC_PRESET_CONFIG pc = {};
 	pc.version = NV_ENC_PRESET_CONFIG_VER;
 	pc.presetCfg.version = NV_ENC_CONFIG_VER;
-	n = api.nvEncGetEncodePresetConfigEx(enc, NV_ENC_CODEC_AV1_GUID, NV_ENC_PRESET_P2_GUID, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &pc);
+	static const GUID presets[8] = {NV_ENC_PRESET_P2_GUID, NV_ENC_PRESET_P1_GUID, NV_ENC_PRESET_P2_GUID, NV_ENC_PRESET_P3_GUID,
+	                                NV_ENC_PRESET_P4_GUID, NV_ENC_PRESET_P5_GUID, NV_ENC_PRESET_P6_GUID, NV_ENC_PRESET_P7_GUID};
+	const GUID preset = presets[o.preset >= 1 && o.preset <= 7 ? o.preset : 0];
+	n = api.nvEncGetEncodePresetConfigEx(enc, NV_ENC_CODEC_AV1_GUID, preset, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &pc);
 	if (n != NV_ENC_SUCCESS) return stop("no AV1 preset", n);
 	cfg = pc.presetCfg;
 	cfg.version = NV_ENC_CONFIG_VER;
@@ -207,6 +201,7 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	cfg.rcParams.enableLookahead = 0;
 	cfg.rcParams.lookaheadDepth = 0;
 	cfg.rcParams.zeroReorderDelay = 1;
+	cfg.rcParams.qpMapMode = NV_ENC_QP_MAP_DELTA;
 	NV_ENC_CONFIG_AV1 &a = cfg.encodeCodecConfig.av1Config;
 	a.level = NV_ENC_LEVEL_AV1_AUTOSELECT;
 	a.tier = NV_ENC_TIER_AV1_1;
@@ -227,7 +222,7 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	memset(&ip, 0, sizeof(ip));
 	ip.version = NV_ENC_INITIALIZE_PARAMS_VER;
 	ip.encodeGUID = NV_ENC_CODEC_AV1_GUID;
-	ip.presetGUID = NV_ENC_PRESET_P2_GUID;
+	ip.presetGUID = preset;
 	ip.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 	ip.enableEncodeAsync = 1;
 	ip.enablePTD = 1;
@@ -242,11 +237,13 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	return 0;
 }
 
-int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t frame_idx, uint64_t timestamp,
-           uint64_t duration, bool idr, char *err, size_t en)
+int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
 	if (!enc) { snprintf(err, en, "not open"); return -1; }
+	ID3D11Texture2D *src = pic.src;
+	void *key = pic.key;
+	bool idr = pic.idr;
 	NVENCSTATUS n;
 	if (memcmp(&r, &last, sizeof(r))) {
 		const bool size = r.w != last.w || r.h != last.h;
@@ -261,7 +258,7 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 		if (n != NV_ENC_SUCCESS) return fail(err, en, "changing the bitrate or size failed", n);
 		idr |= size;
 	}
-	if (!event) { snprintf(err, en, "Steam Link doesn't wait for frames with an event"); return -1; }
+	if (!pic.event) { snprintf(err, en, "Steam Link doesn't wait for frames with an event"); return -1; }
 	Slot *s = nullptr;
 	for (Slot &c : slots) if (c.key == key) s = &c;
 	if (!s) {
@@ -311,7 +308,6 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 		if (n != NV_ENC_SUCCESS) { drop_input(*s); return fail(err, en, "input texture refused", n); }
 		s->reg = rr.registeredResource;
 	}
-	s->t0 = now_ms();
 	if (mt) mt->Enter();
 	ctx->CopyResource(s->tex, src);
 	if (mt) mt->Leave();
@@ -326,14 +322,19 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 	p.version = NV_ENC_PIC_PARAMS_VER;
 	p.inputWidth = r.w; p.inputHeight = r.h; p.inputPitch = r.w;
 	p.encodePicFlags = idr ? (NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS) : 0;
-	p.frameIdx = frame_idx;
-	p.inputTimeStamp = timestamp;
-	p.inputDuration = duration;
+	p.frameIdx = pic.frame_idx;
+	p.inputTimeStamp = pic.timestamp;
+	p.inputDuration = pic.duration;
 	p.inputBuffer = s->mapped;
 	p.outputBitstream = s->out;
 	p.completionEvent = s->ev;
 	p.bufferFmt = mr.mappedBufferFmt;
 	p.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+	if (pic.qmap && pic.qmap_n == ((r.w + 63) / 64) * ((r.h + 63) / 64)) {
+		p.qpDeltaMap = const_cast<int8_t *>(pic.qmap);
+		p.qpDeltaMapSize = pic.qmap_n;
+	}
+	s->tail.assign(pic.tail, pic.tail + (pic.tail ? pic.tail_n : 0));
 	p.codecPicParams.av1PicParams.numTileColumns = cfg.encodeCodecConfig.av1Config.numTileColumns;
 	p.codecPicParams.av1PicParams.numTileRows = cfg.encodeCodecConfig.av1Config.numTileRows;
 	n = api.nvEncEncodePicture(enc, &p);
@@ -344,7 +345,7 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 		return x;
 	}
 	s->waiting = true;
-	relay.push(s->ev, (HANDLE)event);
+	relay.push(s->ev, (HANDLE)pic.event);
 	return 0;
 }
 
@@ -359,10 +360,9 @@ int lock(void *key, bool nowait, Locked *o)
 {
 	NV_ENC_OUTPUT_PTR out = nullptr;
 	void *e = nullptr;
-	double t0 = 0;
 	{
 		std::lock_guard<std::recursive_mutex> lk(mx);
-		for (Slot &s : slots) if (s.key == key && s.waiting) { out = s.out; t0 = s.t0; }
+		for (Slot &s : slots) if (s.key == key && s.waiting) out = s.out;
 		e = enc;
 	}
 	if (!out || !e) return -1;
@@ -376,9 +376,16 @@ int lock(void *key, bool nowait, Locked *o)
 	for (Slot &s : slots) if (s.key == key) {
 		s.waiting = false; s.locked = true;
 		if (s.mapped) { api.nvEncUnmapInputResource(enc, s.mapped); s.mapped = nullptr; }
+		if (!s.tail.empty()) {        // into our own memory: NVENC's buffer isn't ours to write behind
+			const uint8_t *d = static_cast<const uint8_t *>(lb.bitstreamBufferPtr);
+			s.data.assign(d, d + lb.bitstreamSizeInBytes);
+			s.data.insert(s.data.end(), s.tail.begin(), s.tail.end());
+			lb.bitstreamBufferPtr = s.data.data();
+			lb.bitstreamSizeInBytes = (uint32_t)s.data.size();
+		}
 	}
 	*o = {lb.frameIdx, lb.bitstreamSizeInBytes, (uint32_t)lb.pictureType, lb.frameAvgQP, lb.outputTimeStamp,
-	      lb.bitstreamBufferPtr, now_ms() - t0};
+	      lb.bitstreamBufferPtr};
 	return 0;
 }
 

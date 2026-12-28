@@ -7,15 +7,25 @@
 
 namespace av1 {
 struct Rate { uint32_t w, h, fps_num, fps_den, avg, max, vbv; };
-struct Options { bool two_pass, aq; int aq_strength; uint32_t max_w, max_h; };
-struct Locked { uint32_t frame_idx, bytes, pic_type, avg_qp; uint64_t timestamp; void *data; double ms; };
+struct Options { bool two_pass, aq; int aq_strength; int preset; uint32_t max_w, max_h; };   // preset 1-7, 0 = P2
+struct Picture {
+	ID3D11Texture2D *src;
+	void *key;                     // Steam Link's own bitstream buffer
+	void *event;                   // the event it waits on for this picture
+	uint32_t frame_idx;
+	uint64_t timestamp, duration;
+	bool idr;
+	const int8_t *qmap;            // quantiser offsets (AV1's 0-255 scale), one per 64x64 block; may be null
+	uint32_t qmap_n;
+	const uint8_t *tail;           // added after the picture's own data (the colour marker); may be null
+	uint32_t tail_n;
+};
+struct Locked { uint32_t frame_idx, bytes, pic_type, avg_qp; uint64_t timestamp; void *data; };
 
 // All return 0 on success, else an NVENCSTATUS number (or -1); err gets a reason.
 int open(ID3D11Device *dev, const Rate &r, const Options &o, char *err, size_t en);
 bool is_open();
-// key: Steam Link's own bitstream buffer; event: the event it waits on for this picture
-int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t frame_idx, uint64_t timestamp,
-           uint64_t duration, bool idr, char *err, size_t en);
+int encode(const Picture &pic, const Rate &r, char *err, size_t en);
 bool owns(void *key);                          // a picture of ours is waiting under this key
 int lock(void *key, bool nowait, Locked *out);
 int unlock(void *key);
