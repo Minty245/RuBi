@@ -1,14 +1,18 @@
 // RuBi's own AV1 encoder (see av1_enc.h).
 // Steam Link's NVENC session stays open but idle. Its pictures are copied into our textures and encoded here with Steam
-// Link's own settings (P2, ultra-low latency, VBR, its bitrate and buffer, no regular keyframes), and our session signals
-// the event Steam Link already waits on.
+// Link's own settings (P2, ultra-low latency, VBR, its bitrate and buffer, no regular keyframes). NVENC lets an event belong
+// to one session only (NV_ENC_ERR_INVALID_PARAM on a 4080 Super otherwise), so ours has its own, and a small thread passes
+// each "frame is ready" on to the event Steam Link waits on.
 #include <windows.h>
 #include <initguid.h>
 #include "../third_party/nvenc12/nvEncodeAPI.h"
 #include "av1_enc.h"
 #include <cstdio>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace av1 {
@@ -20,8 +24,48 @@ struct Slot {
 	NV_ENC_REGISTERED_PTR reg = nullptr;
 	NV_ENC_INPUT_PTR mapped = nullptr;
 	NV_ENC_OUTPUT_PTR out = nullptr;
+	HANDLE ev = nullptr;             // ours, registered with our session
 	bool waiting = false, locked = false;
 	double t0 = 0;
+};
+
+// Passes our events on to Steam Link's, in the order the pictures went in (NVENC finishes them in that order).
+struct Relay {
+	std::mutex m;
+	std::condition_variable cv;
+	std::deque<std::pair<HANDLE, HANDLE>> q;     // ours, Steam Link's
+	bool quit = false;
+	std::thread t;
+
+	void run()
+	{
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+		std::unique_lock<std::mutex> lk(m);
+		for (;;) {
+			cv.wait(lk, [&] { return quit || !q.empty(); });
+			if (q.empty()) return;
+			const auto p = q.front();
+			lk.unlock();
+			const DWORD r = WaitForSingleObject(p.first, 100);
+			lk.lock();
+			if (r == WAIT_TIMEOUT && !quit) continue;    // still encoding; when stopping, Steam Link isn't left waiting
+			q.pop_front();
+			SetEvent(p.second);
+		}
+	}
+	void push(HANDLE ours, HANDLE theirs)
+	{
+		{ std::lock_guard<std::mutex> lk(m); q.emplace_back(ours, theirs); }
+		cv.notify_one();
+	}
+	void start() { quit = false; t = std::thread([this] { run(); }); }
+	void stop()
+	{
+		{ std::lock_guard<std::mutex> lk(m); quit = true; }
+		cv.notify_one();
+		if (t.joinable()) t.join();
+		q.clear();
+	}
 };
 NV_ENCODE_API_FUNCTION_LIST api;
 void *enc = nullptr;
@@ -32,7 +76,7 @@ NV_ENC_CONFIG cfg;
 NV_ENC_INITIALIZE_PARAMS ip;
 Rate last = {};
 std::vector<Slot> slots;         // one per bitstream buffer of Steam Link's; guarded by mx
-std::vector<void *> events;
+Relay &relay = *new Relay;       // never destroyed: SteamVR can exit mid-stream, and a running std::thread's destructor aborts
 std::recursive_mutex mx;
 
 double now_ms()
@@ -71,28 +115,36 @@ void drop_input(Slot &s)
 }
 }   // namespace
 
+namespace {
+void drop_event(HANDLE &h)
+{
+	if (!h) return;
+	NV_ENC_EVENT_PARAMS ep = {};
+	ep.version = NV_ENC_EVENT_PARAMS_VER;
+	ep.completionEvent = h;
+	api.nvEncUnregisterAsyncEvent(enc, &ep);
+	CloseHandle(h);
+	h = nullptr;
+}
+}   // namespace
+
 bool is_open() { return enc != nullptr; }
 
 void close()
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
+	relay.stop();
 	if (enc) {
 		for (Slot &s : slots) {
 			if (s.locked) api.nvEncUnlockBitstream(enc, s.out);
 			drop_input(s);
 			if (s.out) api.nvEncDestroyBitstreamBuffer(enc, s.out);
-		}
-		for (void *e : events) {
-			NV_ENC_EVENT_PARAMS ep = {};
-			ep.version = NV_ENC_EVENT_PARAMS_VER;
-			ep.completionEvent = e;
-			api.nvEncUnregisterAsyncEvent(enc, &ep);
+			drop_event(s.ev);
 		}
 		api.nvEncDestroyEncoder(enc);
 	}
 	enc = nullptr;
 	slots.clear();
-	events.clear();
 	if (mt) { mt->Release(); mt = nullptr; }
 	if (ctx) { ctx->Release(); ctx = nullptr; }
 	if (dev) { dev->Release(); dev = nullptr; }
@@ -186,6 +238,7 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	n = api.nvEncInitializeEncoder(enc, &ip);
 	if (n != NV_ENC_SUCCESS) return stop("AV1 encoder refused Steam Link's settings", n);
 	slots.reserve(64);
+	relay.start();
 	return 0;
 }
 
@@ -208,18 +261,7 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 		if (n != NV_ENC_SUCCESS) return fail(err, en, "changing the bitrate or size failed", n);
 		idr |= size;
 	}
-	if (event) {
-		bool known = false;
-		for (void *e : events) known |= e == event;
-		if (!known) {
-			NV_ENC_EVENT_PARAMS ep = {};
-			ep.version = NV_ENC_EVENT_PARAMS_VER;
-			ep.completionEvent = event;
-			n = api.nvEncRegisterAsyncEvent(enc, &ep);
-			if (n != NV_ENC_SUCCESS) return fail(err, en, "Steam Link's event was refused", n);
-			events.push_back(event);
-		}
-	}
+	if (!event) { snprintf(err, en, "Steam Link doesn't wait for frames with an event"); return -1; }
 	Slot *s = nullptr;
 	for (Slot &c : slots) if (c.key == key) s = &c;
 	if (!s) {
@@ -232,6 +274,18 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 		n = api.nvEncCreateBitstreamBuffer(enc, &cb);
 		if (n != NV_ENC_SUCCESS) { slots.pop_back(); return fail(err, en, "no bitstream buffer", n); }
 		s->out = cb.bitstreamBuffer;
+		s->ev = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+		NV_ENC_EVENT_PARAMS ep = {};
+		ep.version = NV_ENC_EVENT_PARAMS_VER;
+		ep.completionEvent = s->ev;
+		n = s->ev ? api.nvEncRegisterAsyncEvent(enc, &ep) : NV_ENC_ERR_OUT_OF_MEMORY;
+		if (n != NV_ENC_SUCCESS) {
+			const int x = fail(err, en, "our event was refused", n);
+			api.nvEncDestroyBitstreamBuffer(enc, s->out);
+			if (s->ev) CloseHandle(s->ev);
+			slots.pop_back();
+			return x;
+		}
 	}
 	if (s->locked) { api.nvEncUnlockBitstream(enc, s->out); s->locked = false; }
 	if (s->mapped) { api.nvEncUnmapInputResource(enc, s->mapped); s->mapped = nullptr; }
@@ -277,7 +331,7 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 	p.inputDuration = duration;
 	p.inputBuffer = s->mapped;
 	p.outputBitstream = s->out;
-	p.completionEvent = event;
+	p.completionEvent = s->ev;
 	p.bufferFmt = mr.mappedBufferFmt;
 	p.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
 	p.codecPicParams.av1PicParams.numTileColumns = cfg.encodeCodecConfig.av1Config.numTileColumns;
@@ -290,6 +344,7 @@ int encode(ID3D11Texture2D *src, void *key, void *event, const Rate &r, uint32_t
 		return x;
 	}
 	s->waiting = true;
+	relay.push(s->ev, (HANDLE)event);
 	return 0;
 }
 
