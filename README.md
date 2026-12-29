@@ -163,8 +163,8 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
   stays cheap). `adaptive_strength` is `0.2`–`3` (default `1.0`). Switches live, with a full colour mode on (with
   `mode=off` every frame passes through untouched). Use it instead of `aq`, not with it.
 - `codec`: `av1` sends the stream as AV1 instead of HEVC (experimental): a cleaner picture at the same bitrate, with every
-  colour mode, RuBi AQ and Steam Link's foveation. It needs an RTX 40 series card or newer and the headset part shipped with
-  1.1.0 or newer. From the next stream start. If the card has no AV1, the stream stays HEVC and the app says so.
+  colour mode, RuBi AQ and Steam Link's foveation. It needs an RTX 40 series card or newer and the headset part 1.2.3
+  or newer (shipped with RuBi 1.1.0). From the next stream start. If the card has no AV1, the stream stays HEVC and the app says so.
 - `two_pass`: `1` turns on NVENC's two-pass rate control (quarter-resolution first pass).
 - `aq`: `1` turns on NVENC's spatial adaptive quantisation; `aq_strength` is `1`–`15` (`0` = NVENC's default).
 - Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start

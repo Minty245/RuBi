@@ -312,7 +312,7 @@ struct Opt {
 struct Row {
     Rml::String key, label, display, tag, tagc, why;
     bool seg = false, slider = false, toggle = false, on = false, sub = false, changed = false, hide = false;
-    float min = 0, max = 1, step = 0.1f, value = 0, pct = 0, pos = 0;
+    float min = 0, max = 1, step = 0.1f, value = 0, pct = 0;
     std::vector<Opt> opts;
 };
 struct Card {
@@ -433,7 +433,6 @@ struct App::Impl {
             r.step = d->step;
             r.value = (float)std::min<double>(std::max<double>(v, d->min), d->max);
             r.pct = 100.f * (r.value - r.min) / (r.max - r.min);
-            r.pos = std::round(r.pct * 10.f);
             r.display = format_value(d->fmt, r.value);
         }
         return true;
@@ -665,13 +664,31 @@ struct App::Impl {
         visible_change = true;
     }
 
-    void on_slide(const std::string &key, double pos)
+    // A slider has one position per step (value 0..number of steps), so its knob jumps from notch to notch. Set from here
+    // rather than bound in main.rml: rows are reused between pages, and the number of steps has to be there before the value.
+    bool sync_sliders()
+    {
+        if (!doc) return false;
+        Rml::ElementList l;
+        doc->QuerySelectorAll(l, "input.range");
+        bool any = false;
+        for (Rml::Element *e : l) {
+            const RowDef *d = row_def(e->GetAttribute<Rml::String>("key", ""));
+            if (!d || d->toggle) continue;
+            const float steps = std::round((d->max - d->min) / d->step);
+            const float at = std::min(std::max(std::round(((float)settings.get(d->key) - d->min) / d->step), 0.f), steps);
+            if (std::fabs(e->GetAttribute<float>("max", 0) - steps) > 0.01f) { e->SetAttribute("max", steps); any = true; }
+            if (std::fabs(e->GetAttribute<float>("value", -1) - at) > 0.01f) { e->SetAttribute("value", at); any = true; }
+        }
+        return any;
+    }
+
+    void on_slide(const std::string &key, double notch)
     {
         if (in_update) return;
         const RowDef *d = row_def(key);
         if (!d) return;
-        double raw = d->min + std::min(std::max(pos, 0.0), 1000.0) / 1000.0 * (d->max - d->min);
-        double v = d->min + std::round((raw - d->min) / d->step) * d->step;
+        double v = std::min<double>(d->min + std::round(notch) * d->step, d->max);
         v = std::round(v * 1e4) / 1e4;
         if (std::fabs(v - settings.get(key)) < 1e-6) return;
         settings.set(key, v);
@@ -755,7 +772,6 @@ struct App::Impl {
             h.RegisterMember("opts", &Row::opts);
             h.RegisterMember("on", &Row::on);
             h.RegisterMember("pct", &Row::pct);
-            h.RegisterMember("pos", &Row::pos);
         }
         c.RegisterArray<std::vector<Row>>();
         if (auto h = c.RegisterStruct<Card>()) {
@@ -930,7 +946,8 @@ void App::update_context()
 {
     d->in_update = true;
     d->ctx->Update();
-    if (d->place_tip()) d->ctx->Update();
+    const bool sliders = d->sync_sliders(), tip = d->place_tip();
+    if (sliders || tip) d->ctx->Update();
     d->in_update = false;
 }
 
