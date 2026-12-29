@@ -82,8 +82,21 @@ const std::pair<const char *, const char *> kText[] = {
     {"value.leave", "Leave"},
     {"value.on", "On"},
     {"value.off", "Off"},
-    {"button.default", "Default"},
-    {"button.mine", "Mine"},
+    {"quick.name", "Quick setup"},
+    {"quick.stock.label", "Steam Link default"},
+    {"quick.stock.description", "Everything in RuBi off, as if it weren't installed."},
+    {"quick.recommended.label", "Recommended"},
+    {"quick.recommended.description", "4:4:4 Foveated, RuBi AQ and two-pass encoding, on HEVC."},
+    {"quick.best.label", "Best picture"},
+    {"quick.best.description", "Recommended, plus AV1 (experimental)."},
+    {"quick.note", "Recommended and Best picture only change the Picture settings; your bitrate, smoothness and Advanced settings stay."},
+    {"setting.aqsel.name", "Adaptive quantization"},
+    {"setting.aqsel.off", "Off"},
+    {"setting.codec.hevc", "HEVC"},
+    {"setting.codec.av1", "AV1"},
+    {"why.colour_mode", "Needs a colour mode"},
+    {"why.rubi_aq", "RuBi AQ needs a colour mode"},
+    {"restart.notice", "Restart the stream to apply: {settings}"},
     {"unit.ms", "ms"},
     {"stat.latency.name", "Stream latency"},
     {"stat.latency.note", "game to decoded, as in the debug graph \xC2\xB7 {time}"},
@@ -146,8 +159,8 @@ struct RowDef {
 };
 
 const RowDef kRows[] = {
-    {"codec", "AV1 (experimental)",
-     "Sends the stream as AV1 instead of HEVC: a cleaner picture at the same bitrate. Works with every colour mode and RuBi AQ. "
+    {"codec", "Codec",
+     "AV1 gives a cleaner picture than HEVC at the same bitrate. Works with every colour mode and RuBi AQ. Experimental. "
      "Needs an RTX 40 series card or newer, and the headset part from this version (Headset page). Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"luma_adjust", "Luma adjustment",
      "Corrects each pixel's brightness for how the headset rebuilds colour, so saturated edges and thin coloured lines "
@@ -159,9 +172,9 @@ const RowDef kRows[] = {
      "Multiplies Steam Link's own bitrate, with no file patches (the dongle's limit included). It follows Steam Link's target up and down, and after a lost frame it trims back towards 1.0x for a moment. Above 1.0 leaves less room for Steam Link's error correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Above about 1.5, Steam Link sends more than its own estimate of what the link can carry. Live.", false, 0.5f, 2.0f, 0.05f, Fmt::Mul},
     {"adaptive", "RuBi AQ",
      "Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail "
-     "fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off). Use this or NVENC's "
-     "AQ below, not both.", true, 0, 1, 1, Fmt::Int},
-    {"adaptive_strength", "Adaptive strength", "How far adaptive quantization moves bits around. 1.0 is the default; try 0.5 to 1.5.",
+     "fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off)."
+     "", true, 0, 1, 1, Fmt::Int},
+    {"adaptive_strength", "RuBi AQ strength", "How far RuBi AQ moves bits around. 1.0 is the default; try 0.5 to 1.5.",
      false, 0.2f, 3, 0.1f, Fmt::F2},
     {"faster_recovery", "Faster stall recovery",
      "After a hitch, Steam Link's pacing climbs back to full rate about 4x faster. Live; changed in memory, never in "
@@ -179,8 +192,8 @@ const RowDef kRows[] = {
      "A quick quarter-size first look at each frame before encoding it: better bit allocation, but more encode "
      "time (measured with colour Off; likely more with the taller full colour picture). Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq", "NVENC AQ",
-     "NVENC's own adaptive quantization: much slower than RuBi AQ above (measured in a detailed Half-Life: Alyx "
-     "scene). Use one or the other. Next stream start.", true, 0, 1, 1, Fmt::Int},
+     "NVENC's own adaptive quantization: much slower than RuBi AQ (measured in a detailed Half-Life: Alyx "
+     "scene). Next stream start.", true, 0, 1, 1, Fmt::Int},
     {"aq_strength", "NVENC AQ strength", "1 to 15; Auto lets NVENC choose.", false, 0, 15, 1, Fmt::Auto0},
 };
 
@@ -215,6 +228,15 @@ const RowDef *row_def(const std::string &key)
     return nullptr;
 }
 
+// the short tag next to a setting while it costs something (text key setting.<key>.tag; modes: mode.<id>.tag)
+struct TagDef { const char *key, *level, *text; };
+const TagDef kTags[] = {
+    {"codec", "mild", "Experimental"},
+    {"adaptive", "low", "+0.1 ms"},
+    {"aq", "high", "+5.5 ms"},
+    {"two_pass", "mild", "+0.7 ms"},
+};
+
 struct SectionDef { const char *id, *nav, *title; };
 const SectionDef kSections[] = {
     {"picture", "Stream", "Stream"},
@@ -222,41 +244,38 @@ const SectionDef kSections[] = {
     {"advanced", "Advanced", "Advanced"},
 };
 
+// Rows named here that aren't in kRows are choices made of several settings: "colour" (mode), "codec", "aqsel" (adaptive / aq).
 struct CardDef {
     const char *id, *section, *title, *sub;
     std::vector<const char *> keys;
 };
 const std::vector<CardDef> kCards = {
-    {"quality", "picture", "Quality", "Optional, all off by default. RuBi AQ is the one to try first: it costs almost no time.",
-     {"codec", "multiplier", "adaptive", "two_pass", "aq", "aq_strength"}},
-    {"smoothness", "picture", "Smoothness",
-     "Optional changes to Steam Link's own pacing, the same ones Steam Link Pyrowave offers, made in memory "
-     "while Steam Link runs. If another tool already changes Steam Link's pacing, set these in one place only.",
-     {"faster_recovery", "no_slow_reset"}},
-    {"colour_tuning", "advanced", "Colour fine tuning", "Live. The defaults are a good place to stay.",
-     {"luma_adjust", "colour_qp", "adaptive_strength"}},
-    {"encoder", "advanced", "Encoder",
-     "Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade "
-     "latency for quality. Options marked \"next stream start\" need the stream restarted (reconnect the Frame or "
-     "restart SteamVR) before they do anything.",
-     {"gpu_priority", "preset"}},
+    {"picture", "picture", "Picture", "", {"colour", "codec", "aqsel", "adaptive_strength", "aq_strength", "two_pass"}},
+    {"link", "picture", "Bitrate and smoothness",
+     "Faster stall recovery and No reset on a slow frame change Steam Link's own pacing, in memory while Steam Link runs. "
+     "If another tool already changes Steam Link's pacing, set these in one place only.",
+     {"multiplier", "faster_recovery", "no_slow_reset"}},
+    {"tuning", "advanced", "Fine tuning",
+     "Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade latency for "
+     "quality. The defaults are a good place to stay.",
+     {"gpu_priority", "preset", "colour_qp", "luma_adjust"}},
 };
 
-struct ModeDef { int value; const char *id, *label, *desc; bool rec; const char *cost_level, *cost; };
+struct ModeDef { int value; const char *id, *label, *desc; bool rec; const char *cost_level, *cost, *tag; };
 const ModeDef kModes[] = {
     {-1, "off", "Off",
      "Steam Link's normal 4:2:0 picture. The driver stays loaded and passes every frame through untouched, so "
      "RuBi AQ and GPU priority do nothing either. The pacing switches and encoder options still apply.", false,
-     "none", "Latency: none (stock Steam Link)"},
+     "none", "Latency: none (stock Steam Link)", ""},
     {1, "422", "4:2:2",
-     "Twice the colour detail of a normal stream, everywhere. Streams up to 1280 wide; wider ones stay stock.", false, "mild", "Latency: mild, about +2 ms over Off"},
+     "Twice the colour detail of a normal stream, everywhere. Streams up to 1280 wide; wider ones stay stock.", false, "mild", "Latency: mild, about +2 ms over Off", "+2 ms"},
     {4, "444f", "4:4:4 Foveated",
      "Recommended, and the default. Full colour detail in the sharp area where you look, Steam Link's normal colour "
      "around it. The same colour where it counts as 4:4:4, for less bitrate and headset work. Streams up to 1216 wide; "
-     "wider ones use 4:2:2.", true, "mild", "Latency: mild, about +2 ms over Off \xC2\xB7 headset battery about +1.4 W"},
+     "wider ones use 4:2:2.", true, "mild", "Latency: mild, about +2 ms over Off \xC2\xB7 headset battery about +1.4 W", "+2 ms"},
     {3, "444", "4:4:4",
      "Full colour detail everywhere, for the most bitrate and headset work. Streams up to 1024 wide; wider ones use "
-     "4:2:2.", false, "mild", "Latency: mild, about +2 ms over Off"},
+     "4:2:2.", false, "mild", "Latency: mild, about +2 ms over Off", "+2 ms"},
 };
 
 // the driver's log names ("4:4:4 in the gaze insets") in the app's terms
@@ -286,21 +305,29 @@ std::string format_value(Fmt f, double v)
     return fmt("%g", v);
 }
 
+struct Opt {
+    Rml::String id, label;
+    bool on = false, off = false, rec = false;   // off: can't be chosen right now
+};
 struct Row {
-    Rml::String key, label, hint, display, btn, btnl, cost, costc;
-    bool slider = true, on = false;
+    Rml::String key, label, display, tag, tagc, why;
+    bool seg = false, slider = false, toggle = false, on = false, sub = false, changed = false, hide = false;
     float min = 0, max = 1, step = 0.1f, value = 0, pct = 0, pos = 0;
+    std::vector<Opt> opts;
 };
 struct Card {
-    Rml::String title, sub;
+    Rml::String title, help;   // help: key of its tooltip, "" = none
     std::vector<Row> rows;
+};
+struct Tip {
+    Rml::String head, text, cost, costc;
 };
 struct Item {
     Rml::String id, label;
-    bool on = false, rec = false;
+    bool on = false;
 };
 struct Stat {
-    Rml::String label, value, unit, note;
+    Rml::String id, label, value, unit;
     bool accent = false;
 };
 
@@ -320,15 +347,19 @@ struct App::Impl {
     bool in_update = false, visible_change = true, vr_up = true;
     Rml::ElementDocument *doc = nullptr;
     Rml::DataModelHandle model;
-    std::map<std::string, double> mine;
+    Status started;                    // the newest log state that says what the stream started with
+    struct TipAt { std::string key; float x = 0, y = 0, h = 0; } tip_hover, tip_pin;   // the ? under the mouse / the clicked one
     struct RmlText { Rml::Element *el; std::string key, def; };
     std::vector<RmlText> rml_texts;   // page text in main.rml marked t="key"
 
     // bound variables
-    Rml::String section = "picture", title, footer_title, footer_sub, error, warning, notice, latency_line;
-    Rml::String mode_desc, mode_cost, mode_costc, headset_line, headset_sub, about;
+    Rml::String section = "picture", title, footer_title, footer_sub, error, warning, notice, pending;
+    Rml::String headset_line, headset_sub, about, quick_name, fold;
     bool streaming = false, can_install = false;
-    std::vector<Item> nav, modes;
+    bool tip_open = false;
+    std::vector<Item> nav, quick;
+    std::vector<Tip> tips;
+    std::string note_latency, note_pc, note_decode, note_stream;
     std::vector<Card> cards;
     std::vector<Stat> stats;
 
@@ -336,21 +367,66 @@ struct App::Impl {
 
     bool is_def(const std::string &key) const { return std::fabs(settings.get(key) - settings.def(key)) < 1e-4; }
 
-    Row make_row(const char *key)
+    bool colour_off() const { return settings.get("mode") < 0; }
+
+    static void set_tag(Row &r, const char *key)
     {
-        Row r;
+        for (const TagDef &t : kTags)
+            if (!strcmp(t.key, key)) { r.tag = T(std::string("setting.") + key + ".tag", t.text); r.tagc = t.level; }
+    }
+
+    // false: this row doesn't apply right now
+    bool make_row(const std::string &key, Row &r)
+    {
+        r.key = key;
+        if (key == "colour") {
+            r.label = T("rml.colour.title", "Colour");
+            r.seg = true;
+            r.changed = !is_def("mode");
+            for (const ModeDef &m : kModes) {
+                const std::string mk = std::string("mode.") + m.id;
+                const bool on = std::fabs(settings.get("mode") - m.value) < 0.5;
+                r.opts.push_back({m.id, T(mk + ".label", m.label), on, false, m.rec});
+                if (on) { r.tag = T(mk + ".tag", m.tag); r.tagc = m.cost_level; }
+            }
+            return true;
+        }
+        if (key == "codec") {
+            const bool av1 = settings.get("codec") > 0.5;
+            r.label = T("setting.codec.name", row_def("codec")->label);
+            r.seg = true;
+            r.changed = !is_def("codec");
+            r.opts = {{"hevc", TK("setting.codec.hevc"), !av1}, {"av1", TK("setting.codec.av1"), av1}};
+            if (av1) set_tag(r, "codec");
+            return true;
+        }
+        if (key == "aqsel") {
+            const bool rubi = settings.get("adaptive") > 0.5, nvenc = settings.get("aq") > 0.5, off = colour_off();
+            r.label = TK("setting.aqsel.name");
+            r.seg = true;
+            r.changed = rubi || nvenc;
+            r.opts = {{"off", TK("setting.aqsel.off"), !rubi && !nvenc},
+                      {"rubi", T("setting.adaptive.name", row_def("adaptive")->label), rubi, off},
+                      {"nvenc", T("setting.aq.name", row_def("aq")->label), nvenc}};   // both on (set by hand): both show
+            if (nvenc) set_tag(r, "aq");
+            else if (rubi && !off) set_tag(r, "adaptive");
+            if (off) r.why = TK("why.rubi_aq");
+            return true;
+        }
         const RowDef *d = row_def(key);
-        if (!d) return r;
-        r.key = d->key;
-        const std::string rk = std::string("setting.") + d->key;
-        r.label = T(rk + ".name", d->label);
-        r.hint = T(rk + ".description", d->hint);
+        if (!d) return false;
+        if (key == "adaptive_strength") { if (settings.get("adaptive") < 0.5 || colour_off()) return false; r.sub = true; }
+        if (key == "aq_strength") { if (settings.get("aq") < 0.5) return false; r.sub = true; }
+        if (key == "luma_adjust" && std::fabs(settings.get("mode") - 1) > 0.5) return false;   // 4:2:2 only
+        if (key == "gpu_priority" && colour_off()) r.why = TK("why.colour_mode");
+        r.label = T("setting." + key + ".name", d->label);
+        r.toggle = d->toggle;
         r.slider = !d->toggle;
-        if (const CostDef *c = cost_def(d->key)) { r.cost = c->text[0] ? T(rk + ".latency", c->text) : std::string(); r.costc = c->level; }
-        double v = settings.get(d->key);
+        r.changed = !is_def(key);
+        const double v = settings.get(key);
         if (d->toggle) {
             r.on = v > 0.5;
-            r.display = r.on ? TK("value.on") : TK("value.off");
+            if (r.on) set_tag(r, d->key);
         } else {
             r.min = d->min;
             r.max = d->max;
@@ -360,10 +436,108 @@ struct App::Impl {
             r.pos = std::round(r.pct * 10.f);
             r.display = format_value(d->fmt, r.value);
         }
-        auto it = mine.find(d->key);
-        if (!is_def(d->key)) r.btn = "Default", r.btnl = TK("button.default");
-        else if (it != mine.end() && std::fabs(it->second - settings.def(d->key)) > 1e-6) r.btn = "Mine", r.btnl = TK("button.mine");
-        return r;
+        return true;
+    }
+
+    // ---- quick setup
+    struct QuickDef { const char *id; double mode, codec, adaptive, two_pass; };
+    static const std::vector<QuickDef> &quick_defs()
+    {
+        static const std::vector<QuickDef> q = {{"stock", -1, 0, 0, 0}, {"recommended", 4, 0, 1, 1}, {"best", 4, 1, 1, 1}};
+        return q;
+    }
+    bool quick_on(const QuickDef &q) const
+    {
+        if (std::fabs(settings.get("mode") - q.mode) > 0.5 || (settings.get("codec") > 0.5) != (q.codec > 0.5) ||
+            (settings.get("adaptive") > 0.5) != (q.adaptive > 0.5) || (settings.get("two_pass") > 0.5) != (q.two_pass > 0.5) ||
+            settings.get("aq") > 0.5) return false;
+        if (q.mode >= 0) return is_def("adaptive_strength");
+        for (const char *k : {"multiplier", "faster_recovery", "no_slow_reset", "preset", "gpu_priority"})
+            if (!is_def(k)) return false;
+        return true;
+    }
+    void on_quick(const std::string &id)
+    {
+        for (const QuickDef &q : quick_defs()) {
+            if (id != q.id) continue;
+            if (q.mode < 0) settings.reset_all();
+            settings.set("mode", q.mode);
+            settings.set("codec", q.codec);
+            settings.set("adaptive", q.adaptive);
+            settings.set("adaptive_strength", settings.def("adaptive_strength"));
+            settings.set("two_pass", q.two_pass);
+            settings.set("aq", 0);
+        }
+        rebuild();
+    }
+
+    // ---- the ? tooltips
+    Tip setting_tip(const std::string &key, bool head) const
+    {
+        const RowDef *d = row_def(key);
+        const CostDef *c = cost_def(key);
+        const std::string k = "setting." + key;
+        Tip t;
+        if (!d) return t;
+        if (head) t.head = T(k + ".name", d->label);
+        t.text = T(k + ".description", d->hint);
+        if (c && c->text[0]) { t.cost = T(k + ".latency", c->text); t.costc = c->level; }
+        return t;
+    }
+    void fill_tips(const std::string &key)
+    {
+        tips.clear();
+        if (key == "colour") {
+            tips.push_back({"", T("rml.colour.description", "Switches within a second, while streaming. Needs the headset part (Headset page)."), "", ""});
+            for (const ModeDef &m : kModes) {
+                const std::string mk = std::string("mode.") + m.id;
+                const bool on = std::fabs(settings.get("mode") - m.value) < 0.5;
+                tips.push_back({T(mk + ".label", m.label), T(mk + ".description", m.desc), on ? T(mk + ".latency", m.cost) : std::string(), m.cost_level});
+            }
+        } else if (key == "aqsel") {
+            tips = {setting_tip("adaptive", true), setting_tip("aq", true)};
+        } else if (key == "quick") {
+            for (const QuickDef &q : quick_defs()) {
+                const std::string k = std::string("quick.") + q.id;
+                tips.push_back({TK((k + ".label").c_str()), TK((k + ".description").c_str()), "", ""});
+            }
+            tips.push_back({"", TK("quick.note"), "", ""});
+        } else if (key.rfind("card.", 0) == 0) {
+            for (const CardDef &c : kCards)
+                if (key == std::string("card.") + c.id) tips.push_back({"", T(key + ".description", c.sub), "", ""});
+        } else if (key.rfind("stat.", 0) == 0) {
+            tips.push_back({"", key == "stat.latency" ? note_latency : key == "stat.pc" ? note_pc : key == "stat.decode" ? note_decode : note_stream, "", ""});
+        } else {
+            tips.push_back(setting_tip(key, false));
+        }
+    }
+    void show_tip()
+    {
+        const std::string &k = !tip_hover.key.empty() ? tip_hover.key : tip_pin.key;
+        tip_open = !k.empty();
+        if (tip_open) fill_tips(k);
+        if (model) { model.DirtyVariable("tip_open"); model.DirtyVariable("tips"); }
+        visible_change = true;
+    }
+    void close_tips() { tip_hover = tip_pin = {}; show_tip(); }
+    // Below its ?, or above it where there's no room. After a layout pass: its height depends on the text.
+    bool place_tip()
+    {
+        if (!tip_open || !doc) return false;
+        Rml::Element *e = doc->GetElementById("tip");
+        if (!e) return false;
+        const TipAt &a = !tip_hover.key.empty() ? tip_hover : tip_pin;
+        const float dp = ctx->GetDensityIndependentPixelRatio(), gap = 6 * dp, edge = 10 * dp;
+        const Rml::Vector2f box = e->GetBox().GetSize(Rml::BoxArea::Border);
+        const Rml::Vector2i win = ctx->GetDimensions();
+        const float x = std::max(edge, std::min(a.x - 20 * dp, win.x - box.x - edge));
+        float y = a.y + a.h + gap;
+        if (y + box.y > win.y - edge) y = a.y - box.y - gap >= edge ? a.y - box.y - gap : std::max(edge, win.y - box.y - edge);
+        const Rml::Vector2f now = e->GetAbsoluteOffset(Rml::BoxArea::Border);
+        if (std::fabs(now.x - x) < 0.6f && std::fabs(now.y - y) < 0.6f) return false;
+        e->SetProperty(Rml::PropertyId::Left, Rml::Property(x, Rml::Unit::PX));
+        e->SetProperty(Rml::PropertyId::Top, Rml::Property(y, Rml::Unit::PX));
+        return true;
     }
 
     void rebuild()
@@ -374,22 +548,20 @@ struct App::Impl {
             nav.push_back({s.id, T(sk + ".nav", s.nav), section == s.id});
             if (section == s.id) title = T(sk + ".title", s.title);
         }
-        double mode = settings.get("mode");
-        modes.clear();
-        for (const ModeDef &m : kModes) {
-            bool on = std::fabs(mode - m.value) < 0.5;
-            std::string mk = std::string("mode.") + m.id;
-            modes.push_back({m.id, T(mk + ".label", m.label), on, m.rec});
-            std::string desc = T(mk + ".description", m.desc), cost = T(mk + ".latency", m.cost);
-            if (on) { mode_desc = desc; mode_cost = cost; mode_costc = m.cost_level; }
-        }
+        quick_name = TK("quick.name");
+        quick.clear();
+        for (const QuickDef &q : quick_defs())
+            quick.push_back({q.id, TK((std::string("quick.") + q.id + ".label").c_str()), quick_on(q)});
         cards.clear();
         for (const CardDef &c : kCards) {
-            std::string ck = std::string("card.") + c.id;
-            std::string ctitle = T(ck + ".title", c.title), csub = T(ck + ".description", c.sub);
             if (section != c.section) continue;
-            Card card{ctitle, csub, {}};
-            for (const char *k : c.keys) card.rows.push_back(make_row(k));
+            const std::string ck = std::string("card.") + c.id;
+            Card card{T(ck + ".title", c.title), T(ck + ".description", c.sub).empty() ? std::string() : ck, {}};
+            for (const char *k : c.keys) {
+                Row r;
+                r.hide = !make_row(k, r);   // hidden, not left out: the page's rows stay the same ones
+                card.rows.push_back(std::move(r));
+            }
             cards.push_back(std::move(card));
         }
 
@@ -398,28 +570,40 @@ struct App::Impl {
         if (!streaming) status.live = false;   // the stats below follow
         stats.clear();
         const std::string ms = TK("unit.ms");
-        stats.push_back({TK("stat.latency.name"), capture.valid ? fmt("%.1f", capture.decoded_ms) : dash,
-                         capture.valid ? ms : "",
-                         capture.valid ? fill(TK("stat.latency.note"),
-                                              {{"time", capture.when}})
-                                       : TK("stat.latency.waiting"), true});
-        stats.push_back({TK("stat.pc.name"), status.live && status.our_ms >= 0 ? fmt("%.2f", status.our_ms) : dash,
-                         status.live && status.our_ms >= 0 ? ms : "",
-                         status.live && status.our_max_ms >= 0
-                             ? fill(TK("stat.pc.note"), {{"max", fmt("%.1f", status.our_max_ms)}})
-                             : TK("stat.pc.idle"), false});
-        stats.push_back({TK("stat.decode.name"), capture.valid ? fmt("%.1f", capture.decode_ms) : dash,
-                         capture.valid ? ms : "", TK("stat.decode.note"), false});
-        stats.push_back({TK("stat.stream.name"),
-                         status.width ? fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height) : dash, "",
-                         status.live && !status.mode.empty() ? (status.av1 ? "AV1 \xC2\xB7 " : "") + mode_label(status.mode) : TK("stat.stream.idle"),
-                         false});
-        latency_line = capture.valid
-                           ? fill(TK("latency.line"),
+        stats.push_back({"stat.latency", TK("stat.latency.name"), capture.valid ? fmt("%.1f", capture.decoded_ms) : dash,
+                         capture.valid ? ms : "", true});
+        stats.push_back({"stat.pc", TK("stat.pc.name"), status.live && status.our_ms >= 0 ? fmt("%.2f", status.our_ms) : dash,
+                         status.live && status.our_ms >= 0 ? ms : "", false});
+        stats.push_back({"stat.decode", TK("stat.decode.name"), capture.valid ? fmt("%.1f", capture.decode_ms) : dash,
+                         capture.valid ? ms : "", false});
+        stats.push_back({"stat.stream", TK("stat.stream.name"),
+                         status.width ? fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height) : dash, "", false});
+        note_latency = capture.valid
+                           ? fill(TK("stat.latency.note"), {{"time", capture.when}}) + ". " +
+                             fill(TK("latency.line"),
                                   {{"time", capture.when}, {"pc", fmt("%.1f", capture.pc_ms)}, {"network", fmt("%.1f", capture.net_ms)},
                                    {"decode", fmt("%.1f", capture.decode_ms)}, {"decoded", fmt("%.1f", capture.decoded_ms)},
                                    {"display", fmt("%.1f", capture.display_ms)}, {"photon", fmt("%.1f", capture.total_ms)}})
-                           : std::string();
+                           : TK("stat.latency.waiting");
+        note_pc = status.live && status.our_max_ms >= 0 ? fill(TK("stat.pc.note"), {{"max", fmt("%.1f", status.our_max_ms)}})
+                                                        : TK("stat.pc.idle");
+        note_decode = TK("stat.decode.note");
+        note_stream = TK("stat.stream.idle");
+
+        // settings that wait for the next stream start
+        if (status.options_known) started = status;
+        else if (!streaming) started = Status{};
+        pending.clear();
+        if (streaming && started.options_known) {
+            auto on = [&](const char *k) { return settings.get(k) > 0.5; };
+            auto add = [&](const std::string &t) { pending += (pending.empty() ? "" : ", ") + t; };
+            if (on("codec") != (started.o_av1 != 0)) add(on("codec") ? TK("setting.codec.av1") : TK("setting.codec.hevc"));
+            if (on("aq") != (started.o_aq != 0) || (on("aq") && std::lround(settings.get("aq_strength")) != started.o_aq_strength))
+                add(T("setting.aq.name", row_def("aq")->label));
+            if (on("two_pass") != (started.o_two_pass != 0)) add(T("setting.two_pass.name", row_def("two_pass")->label));
+            if (std::lround(settings.get("preset")) != started.o_preset) add(T("setting.preset.name", row_def("preset")->label));
+            if (!pending.empty()) pending = fill(TK("restart.notice"), {{"settings", pending}});
+        }
 
         // driver state
         warning.clear();
@@ -451,7 +635,7 @@ struct App::Impl {
                      : status.log_found ? TK("status.not_streaming") : TK("status.no_driver");
         footer_sub = streaming ? (status.mode.empty() ? TK("status.streaming.note")
                                                         : fill(TK("status.streaming.note_mode"),
-                                                               {{"mode", mode_label(status.mode)}}))
+                                                               {{"mode", (status.av1 ? TK("setting.codec.av1") : TK("setting.codec.hevc")) + ", " + mode_label(status.mode)}}))
                                  : TK("status.idle.note");
 
         // headset part
@@ -476,6 +660,7 @@ struct App::Impl {
                                           : fill(TK("about.driver_note"),
                                                  {{"driver", status.driver_version}})}});
         error = settings.last_error();
+        if (tip_open) show_tip();
         if (model) model.DirtyAllVariables();
         visible_change = true;
     }
@@ -501,21 +686,24 @@ struct App::Impl {
 
     void on_rowreset(const std::string &key)
     {
-        if (!row_def(key)) return;
-        if (!is_def(key)) {
-            mine[key] = settings.get(key);
-            settings.set(key, settings.def(key));
-        } else {
-            auto it = mine.find(key);
-            if (it != mine.end()) settings.set(key, it->second);
-        }
+        if (key == "colour") settings.set("mode", settings.def("mode"));
+        else if (key == "aqsel") { settings.set("adaptive", 0); settings.set("aq", 0); }
+        else if (row_def(key)) settings.set(key, settings.def(key));
         rebuild();
     }
 
-    void on_mode(const std::string &id)
+    void on_pick(const std::string &key, const std::string &id)
     {
-        for (const ModeDef &m : kModes)
-            if (id == m.id) settings.set("mode", m.value);
+        if (key == "colour") {
+            for (const ModeDef &m : kModes)
+                if (id == m.id) settings.set("mode", m.value);
+        } else if (key == "codec") {
+            settings.set("codec", id == "av1");
+        } else if (key == "aqsel") {
+            if (id == "rubi" && colour_off()) return;
+            settings.set("adaptive", id == "rubi");
+            settings.set("aq", id == "nvenc");
+        }
         rebuild();
     }
 
@@ -536,16 +724,35 @@ struct App::Impl {
     {
         Rml::DataModelConstructor c = ctx->CreateDataModel("app");
         if (!c) return false;
+        if (auto h = c.RegisterStruct<Opt>()) {
+            h.RegisterMember("id", &Opt::id);
+            h.RegisterMember("label", &Opt::label);
+            h.RegisterMember("on", &Opt::on);
+            h.RegisterMember("off", &Opt::off);
+            h.RegisterMember("rec", &Opt::rec);
+        }
+        c.RegisterArray<std::vector<Opt>>();
+        if (auto h = c.RegisterStruct<Tip>()) {
+            h.RegisterMember("head", &Tip::head);
+            h.RegisterMember("text", &Tip::text);
+            h.RegisterMember("cost", &Tip::cost);
+            h.RegisterMember("costc", &Tip::costc);
+        }
+        c.RegisterArray<std::vector<Tip>>();
         if (auto h = c.RegisterStruct<Row>()) {
             h.RegisterMember("key", &Row::key);
             h.RegisterMember("label", &Row::label);
-            h.RegisterMember("hint", &Row::hint);
             h.RegisterMember("display", &Row::display);
-            h.RegisterMember("btn", &Row::btn);
-            h.RegisterMember("btnl", &Row::btnl);
-            h.RegisterMember("cost", &Row::cost);
-            h.RegisterMember("costc", &Row::costc);
+            h.RegisterMember("tag", &Row::tag);
+            h.RegisterMember("tagc", &Row::tagc);
+            h.RegisterMember("why", &Row::why);
+            h.RegisterMember("seg", &Row::seg);
             h.RegisterMember("slider", &Row::slider);
+            h.RegisterMember("toggle", &Row::toggle);
+            h.RegisterMember("sub", &Row::sub);
+            h.RegisterMember("hide", &Row::hide);
+            h.RegisterMember("changed", &Row::changed);
+            h.RegisterMember("opts", &Row::opts);
             h.RegisterMember("on", &Row::on);
             h.RegisterMember("pct", &Row::pct);
             h.RegisterMember("pos", &Row::pos);
@@ -553,7 +760,7 @@ struct App::Impl {
         c.RegisterArray<std::vector<Row>>();
         if (auto h = c.RegisterStruct<Card>()) {
             h.RegisterMember("title", &Card::title);
-            h.RegisterMember("sub", &Card::sub);
+            h.RegisterMember("help", &Card::help);
             h.RegisterMember("rows", &Card::rows);
         }
         c.RegisterArray<std::vector<Card>>();
@@ -561,14 +768,13 @@ struct App::Impl {
             h.RegisterMember("id", &Item::id);
             h.RegisterMember("label", &Item::label);
             h.RegisterMember("on", &Item::on);
-            h.RegisterMember("rec", &Item::rec);
         }
         c.RegisterArray<std::vector<Item>>();
         if (auto h = c.RegisterStruct<Stat>()) {
+            h.RegisterMember("id", &Stat::id);
             h.RegisterMember("label", &Stat::label);
             h.RegisterMember("value", &Stat::value);
             h.RegisterMember("unit", &Stat::unit);
-            h.RegisterMember("note", &Stat::note);
             h.RegisterMember("accent", &Stat::accent);
         }
         c.RegisterArray<std::vector<Stat>>();
@@ -576,10 +782,12 @@ struct App::Impl {
         c.Bind("section", &section);
         c.Bind("title", &title);
         c.Bind("nav", &nav);
-        c.Bind("modes", &modes);
-        c.Bind("mode_desc", &mode_desc);
-        c.Bind("mode_cost", &mode_cost);
-        c.Bind("mode_costc", &mode_costc);
+        c.Bind("quick", &quick);
+        c.Bind("quick_name", &quick_name);
+        c.Bind("tips", &tips);
+        c.Bind("tip_open", &tip_open);
+        c.Bind("pending", &pending);
+        c.Bind("fold", &fold);
         c.Bind("cards", &cards);
         c.Bind("stats", &stats);
         c.Bind("streaming", &streaming);
@@ -588,7 +796,6 @@ struct App::Impl {
         c.Bind("error", &error);
         c.Bind("warning", &warning);
         c.Bind("notice", &notice);
-        c.Bind("latency_line", &latency_line);
         c.Bind("headset_line", &headset_line);
         c.Bind("headset_sub", &headset_sub);
         c.Bind("can_install", &can_install);
@@ -611,11 +818,47 @@ struct App::Impl {
         c.BindEventCallback("rowreset", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args) {
             if (!args.empty()) on_rowreset(args[0].Get<Rml::String>());
         });
-        c.BindEventCallback("mode", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args) {
-            if (!args.empty()) on_mode(args[0].Get<Rml::String>());
+        c.BindEventCallback("pick", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args) {
+            if (args.size() >= 2) on_pick(args[0].Get<Rml::String>(), args[1].Get<Rml::String>());
+        });
+        c.BindEventCallback("quickset", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args) {
+            if (!args.empty()) on_quick(args[0].Get<Rml::String>());
+        });
+        c.BindEventCallback("foldtoggle", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args) {
+            if (args.empty()) return;
+            const Rml::String id = args[0].Get<Rml::String>();
+            fold = fold == id ? Rml::String() : id;
+            rebuild();
+        });
+        auto at = [](const Rml::VariantList &args, Rml::Event &ev) {
+            TipAt t;
+            Rml::Element *e = ev.GetCurrentElement();
+            if (args.empty() || !e) return t;
+            const Rml::Vector2f p = e->GetAbsoluteOffset(Rml::BoxArea::Border);
+            t.key = args[0].Get<Rml::String>(); t.x = p.x; t.y = p.y; t.h = e->GetBox().GetSize(Rml::BoxArea::Border).y;
+            return t;
+        };
+        c.BindEventCallback("tiphover", [this, at](Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args) {
+            tip_hover = at(args, ev);
+            show_tip();
+        });
+        c.BindEventCallback("tipleave", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &) {
+            tip_hover = {};
+            show_tip();
+        });
+        c.BindEventCallback("tippin", [this, at](Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args) {
+            const TipAt t = at(args, ev);
+            const bool same = tip_pin.key == t.key;
+            tip_pin = same ? TipAt{} : t;
+            if (same) tip_hover = {};      // a second click closes it, also with the mouse still on it
+            show_tip();
+            ev.StopPropagation();
+        });
+        c.BindEventCallback("tipclose", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &) {
+            if (tip_open) close_tips();
         });
         c.BindEventCallback("section", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args) {
-            if (!args.empty()) { section = args[0].Get<Rml::String>(); rebuild(); }
+            if (!args.empty()) { section = args[0].Get<Rml::String>(); close_tips(); rebuild(); }
         });
         c.BindEventCallback("action", [this](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args) {
             if (!args.empty()) on_action(args[0].Get<Rml::String>());
@@ -667,6 +910,7 @@ App::App(Rml::Context *ctx, const std::string &assets_dir, PlatformHooks hooks) 
     d->status = read_status(d->dir);
     d->vr_up = d->hooks.steamvr_running ? d->hooks.steamvr_running() : true;
     d->refresh_files();
+    if (d->headset.version.empty() || d->headset.removed) d->fold = "ssh";   // not installed yet: the first steps are open
     read_latest_capture(d->steam_logs, d->capture);
     d->rebuild();
     if (!d->build_model()) return;
@@ -686,6 +930,7 @@ void App::update_context()
 {
     d->in_update = true;
     d->ctx->Update();
+    if (d->place_tip()) d->ctx->Update();
     d->in_update = false;
 }
 
@@ -712,7 +957,9 @@ bool App::tick()
         bool vr = d->hooks.steamvr_running ? d->hooks.steamvr_running() : true;
         bool changed = vr != d->vr_up || d->capture.file != before || s.live != d->status.live || s.mode != d->status.mode ||
                        std::fabs(s.our_ms - d->status.our_ms) > 0.005 || s.width != d->status.width ||
-                       s.notice != d->status.notice || s.pyrowave_conflict != d->status.pyrowave_conflict ||
+                       s.notice != d->status.notice || s.av1 != d->status.av1 || s.av1_problem != d->status.av1_problem ||
+                       s.options_known != d->status.options_known || s.o_av1 != d->status.o_av1 || s.o_two_pass != d->status.o_two_pass ||
+                       s.o_aq != d->status.o_aq || s.o_preset != d->status.o_preset || s.o_aq_strength != d->status.o_aq_strength || s.pyrowave_conflict != d->status.pyrowave_conflict ||
                        s.log_found != d->status.log_found || s.driver_version != d->status.driver_version ||
                        hs.version != d->headset.version || hs.when != d->headset.when || b != d->bundled;
         d->status = s;
@@ -742,21 +989,26 @@ bool App::dump_texts(const std::string &path) const
         line(std::string("page.") + s.id + ".nav", s.nav);
         line(std::string("page.") + s.id + ".title", s.title);
     }
-    o += "\n# ---- Colour modes (Stream page): button label, description, latency tag\n";
+    o += "\n# ---- Colour modes (Stream page): button label, description, latency line, short tag (what the ? shows, and the tag next to Colour)\n";
     for (const ModeDef &m : kModes) {
         std::string k = std::string("mode.") + m.id;
         line(k + ".label", m.label);
         line(k + ".description", m.desc);
         line(k + ".latency", m.cost);
+        line(k + ".tag", m.tag);
     }
-    o += "\n# ---- Cards (titles and the line under them)\n";
+    o += "\n# ---- Cards (titles and what their ? shows; empty = no ?)\n";
     for (const CardDef &c : kCards) {
         line(std::string("card.") + c.id + ".title", c.title);
         line(std::string("card.") + c.id + ".description", c.sub);
     }
-    o += "\n# ---- Settings: name, description, latency tag (in the order they appear)\n";
+    o += "\n# ---- Settings: name, description and latency line (what the ? shows), short tag shown while it is on\n";
+    std::vector<std::string> keys;
     for (const CardDef &c : kCards)
-        for (const char *key : c.keys) {
+        for (const char *key : c.keys)
+            if (!strcmp(key, "aqsel")) { keys.push_back("adaptive"); keys.push_back("aq"); }
+            else keys.push_back(key);
+    for (const std::string &key : keys) {
             const RowDef *r = row_def(key);
             if (!r) continue;
             std::string k = std::string("setting.") + key;
@@ -764,8 +1016,11 @@ bool App::dump_texts(const std::string &path) const
             line(k + ".description", r->hint);
             const CostDef *cd = cost_def(key);
             if (cd && cd->text[0]) line(k + ".latency", cd->text);
+            for (const TagDef &t : kTags) if (key == t.key) line(k + ".tag", t.text);
         }
-    o += "\n# ---- Page text from main.rml (Colour card, Headset page, buttons)\n";
+    o += "\n# ---- Page text from main.rml (Headset page, buttons) and the Colour row\n";
+    line("rml.colour.title", "Colour");
+    line("rml.colour.description", "Switches within a second, while streaming. Needs the headset part (Headset page).");
     for (auto &t : d->rml_texts) line(t.key, t.def);
     o += "\n# ---- Figures, status and messages\n";
     for (auto &kv : kText) line(kv.first, kv.second);

@@ -1891,6 +1891,9 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 		av1_note_params(*ip);
 		rubi_log("[RuBi] this stream will be AV1 (if the card and Steam Link's settings allow it)");
 	}
+	if (g_active.load())    // the app compares its settings with this line: "Restart the stream to apply ..."
+		rubi_log("[RuBi] this stream's options: codec=%s preset=%d two_pass=%d aq=%d aq_strength=%d", g_set.av1 ? "av1" : "hevc",
+		         g_set.preset, g_set.two_pass, g_set.aq, g_set.aq_strength);
 	// 0.4.0: two-pass / spatial AQ for this stream; 0.5.0: preset
 	g_rc = {g_active.load() && (g_set.two_pass || g_set.aq || g_set.preset), g_set.two_pass, g_set.aq,
 	        g_set.aq_strength, g_set.preset};

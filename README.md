@@ -142,11 +142,11 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
   part 1.2.0 or newer (the one shipped since 1.0.0; older ones show a scrambled picture). A stream
   whose width isn't a multiple of 64, or that isn't Steam Link's usual four stacked views, uses 4:4:4 (or 4:2:2 if
   it's too wide for that).
-- `luma_adjust`, `colour_qp` and `adaptive_strength` are in the app under Advanced > Colour fine tuning.
+- `luma_adjust`, `colour_qp` and `adaptive_strength` are in the app: Advanced > Fine tuning (Luma adjustment shows with 4:2:2), and RuBi AQ strength under RuBi AQ.
 - `luma_adjust`: `1` (default) keeps the brightness of thin coloured detail exact in 4:2:2.
 - `colour_qp`: a quality offset for the colour; positive spends fewer bits on colour, negative more.
 
-### Optional: picture quality (all off by default; app: Stream > Quality)
+### Optional: picture quality (all off by default; app: Stream > Picture)
 
 - `multiplier`: `0.5`–`2.0` (default `1.0`) multiplies Steam Link's own HEVC bitrate, with no file patches (the
   dongle's 232 Mbps link limit included). Steam Link changes its bitrate on nearly every frame; RuBi multiplies each
@@ -162,6 +162,9 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
   of inside NVENC (about 0.1 ms per frame, no extra encode time), and it keeps Steam Link's foveation (the periphery
   stays cheap). `adaptive_strength` is `0.2`–`3` (default `1.0`). Switches live, with a full colour mode on (with
   `mode=off` every frame passes through untouched). Use it instead of `aq`, not with it.
+- `codec`: `av1` sends the stream as AV1 instead of HEVC (experimental): a cleaner picture at the same bitrate, with every
+  colour mode, RuBi AQ and Steam Link's foveation. It needs an RTX 40 series card or newer and the headset part shipped with
+  1.1.0 or newer. From the next stream start. If the card has no AV1, the stream stays HEVC and the app says so.
 - `two_pass`: `1` turns on NVENC's two-pass rate control (quarter-resolution first pass).
 - `aq`: `1` turns on NVENC's spatial adaptive quantisation; `aq_strength` is `1`–`15` (`0` = NVENC's default).
 - Two-pass and AQ add encode time (more with the taller full colour picture), and apply from the next stream start
@@ -170,7 +173,7 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
   from about 1.5 to 7 ms (latency +5.5 ms or more). RuBi's `adaptive` (with 4:4:4 Foveated) cost nothing measurable
   there, so it's the one to use.
 
-### Optional: encoder latency experiments (1.0.0, all off by default; app: Advanced > Encoder)
+### Optional: encoder latency experiments (1.0.0, all off by default; app: Advanced > Fine tuning)
 
 At each stream start, `rubi.log` lists Steam Link's own encoder settings (`Steam Link's encoder: preset ..., tuning
 ...`). Compare the Enc band in Steam Link's debug graph with each option on and off.
@@ -182,7 +185,7 @@ At each stream start, `rubi.log` lists Steam Link's own encoder settings (`Steam
   refuse values above 0; the log says so. Like `adaptive`, it only acts with a full colour mode on.
 - If NVENC refuses a preset, that stream runs with Steam Link's own settings (logged).
 
-### Optional: Steam Link pacing (all off by default; app: Stream > Smoothness)
+### Optional: Steam Link pacing (all off by default; app: Stream > Bitrate and smoothness)
 
 If another tool already changes Steam Link's pacing, turn each one on in one place only.
 

@@ -309,7 +309,16 @@ Status read_status(const fs::path &dir)
             s.av1_problem.clear();
         } else if (strstr(l, "[RuBi] this stream will be AV1")) {
             s.av1_problem.clear();
-        } else if (strstr(l, "[RuBi] AV1 is live")) {
+        } else if ((m = strstr(l, "[RuBi] this stream's options: "))) {
+            char codec[16] = {0};
+            if (sscanf(m, "[RuBi] this stream's options: codec=%15s preset=%d two_pass=%d aq=%d aq_strength=%d", codec, &s.o_preset,
+                       &s.o_two_pass, &s.o_aq, &s.o_aq_strength) == 5) {
+                s.o_av1 = !strcmp(codec, "av1");
+                s.options_known = true;
+            }
+        } else if (strstr(l, "[RuBi] HEVC: ")) {   // the summaries every 10 s: also right when the start has scrolled away
+            s.av1 = false;
+        } else if (strstr(l, "[RuBi] AV1 is live") || strstr(l, "[RuBi] AV1: ")) {
             s.av1 = true;
         } else if ((m = strstr(l, "[RuBi] AV1 not used for this stream: "))) {
             s.av1 = false;

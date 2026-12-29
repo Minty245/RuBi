@@ -54,6 +54,8 @@ struct Status {
     int pacing_on = 0;               // "[vrlink patch] ... on" lines since the last load
     bool av1 = false;                // this stream is sent as AV1
     std::string av1_problem;         // why it isn't although AV1 was chosen
+    bool options_known = false;      // what this stream started with, for the settings that wait for the next one
+    int o_av1 = 0, o_preset = 0, o_two_pass = 0, o_aq = 0, o_aq_strength = 0;
     std::string notice;              // the last warning-type line, if any
 };
 Status read_status(const std::filesystem::path &dir);
