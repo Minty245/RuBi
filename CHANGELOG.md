@@ -2,7 +2,7 @@
 
 Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 
-- **1.1.0** (not released yet): **AV1** as an experimental codec (`codec=av1`, RTX 40 or newer, needs the headset part 1.2.3) with every colour
+- **1.1.0**: **AV1** as an experimental codec (`codec=av1`, RTX 40 or newer, needs the headset part 1.2.3) with every colour
   mode, RuBi AQ and Steam Link's foveation. **New app layout**: descriptions moved into ? tooltips, one choice each for the codec
   and for adaptive quantization, Quick setup buttons (Steam Link default, Recommended, Best picture), and a line that says
   when the stream needs a restart. Sliders move from step to step. Fixes a possible SteamVR crash after changing the stream size (HEVC too). The log shows
