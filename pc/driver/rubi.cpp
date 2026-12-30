@@ -117,6 +117,7 @@ static double now_ms()
 //   (tuning=                  0.5.0 only; removed in 1.0.0, ignored: Steam Link's ultra-low latency is the right one)
 //   multiplier=1.0            1.0.0: Steam Link's bitrate x this (0.5-2.0), live; above 1.0 a lost frame trims the
 //                             excess for a moment (as Steam Link Pyrowave's safety brake). No file patch needed
+//   rate_control=vbr | cbr    1.1.0: vbr = Steam Link's own; cbr = NVENC's constant bitrate at the same average, live
 //   gpu_priority=0            0.5.0: GPU thread priority of Steam Link's D3D11 device, -7..7; 0 = leave it. Live
 //   codec=hevc | av1          1.1.0: AV1 instead of HEVC (av1_enc.cpp; RTX 40 or newer, Frame layer v7.38+), next stream
 //   aq=0, aq_strength=0       0.4.0: NVENC spatial adaptive quantisation, strength 1-15 (0 = NVENC's auto), next stream
@@ -136,6 +137,7 @@ struct Settings {
 	int preset = 0, gpu_priority = 0;
 	float multiplier = 1.0f;   // 1.0.0
 	int av1 = 0;               // 1.1.0: codec=av1, next stream start
+	int cbr = 0;               // 1.1.0: rate_control=cbr, live
 };
 static Settings g_set;
 
@@ -172,6 +174,7 @@ static void settings_poll()
 				s.mode = !strncmp(v, "444f", 4) || !strncmp(v, "444F", 4) ? kMode444f : !strncmp(v, "444", 3) ? kMode444
 				       : !strncmp(v, "off", 3) ? -1 : kMode422;
 			else if (!strcmp(k, "codec")) s.av1 = !_strnicmp(v, "av1", 3);
+			else if (!strcmp(k, "rate_control")) s.cbr = !_strnicmp(v, "cbr", 3);
 			else if (!strcmp(k, "luma_adjust")) s.luma_adjust = atoi(v) != 0;
 			else if (!strcmp(k, "colour_qp") || !strcmp(k, "color_qp")) s.colour_qp = std::max(-10, std::min(20, atoi(v)));
 			else if (!strcmp(k, "faster_recovery")) s.faster_recovery = atoi(v) != 0;
@@ -192,6 +195,7 @@ static void settings_poll()
 	         s.mode < 0 ? "off (stock 4:2:0)" : mode_name(s.mode), s.luma_adjust ? "on" : "off",
 	         s.colour_qp);
 	if (s.av1) rubi_log("[RuBi]   codec AV1 (from the next stream)");
+	if (s.cbr) rubi_log("[RuBi]   constant bitrate (CBR, live)");
 	if (s.adaptive) rubi_log("[RuBi]   RuBi adaptive quantisation on, strength %.2f", s.adaptive_strength);
 	if (s.multiplier != 1.0f) rubi_log("[RuBi]   bitrate multiplier %.2fx (live)", s.multiplier);
 	if (s.preset || s.gpu_priority) {
@@ -1080,7 +1084,7 @@ static void log_encoder_settings(const NV_ENC_INITIALIZE_PARAMS &ip)
 // over 300 ms, at most once per 500 ms; it never goes below 1.0x (as Steam Link Pyrowave's safety brake). Pacing and
 // error correction still follow Steam Link's link target, so above 1.0 the headroom for them shrinks.
 static struct { double eff = 1.0, last_ms = 0, brake_until = 0, last_brake = 0, logged = -1e9; uint64_t brakes = 0;
-                void *refused = nullptr; double base_bps = 0, sent_bps = 0; } g_mul;
+                void *refused = nullptr, *cbr_refused = nullptr; bool cbr_live = false; double base_bps = 0, sent_bps = 0; } g_mul;
 static double mul_now()
 {
 	const double m = g_set.multiplier, now = now_ms();
@@ -1105,44 +1109,77 @@ static uint32_t mul_u32(uint32_t v, double m)
 {
 	return v ? (uint32_t)std::min(4000000000.0, std::max(1.0, std::round(v * m))) : 0;
 }
-static NVENCSTATUS reconf_mul(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
+// 1.1.0: CBR (setting rate_control). Steam Link starts its encoder in CBR and moves it to VBR (peak 1.15x, about one frame of
+// buffer) with its first reconfigure; with cbr each reconfigure says CBR instead, at the same average and buffer. No filler
+// data: a calm picture still takes fewer bits than asked for.
+static NVENCSTATUS reconf_as(void *encoder, const NV_ENC_RECONFIGURE_PARAMS *p, double m, bool cbr, uint32_t *sent)
 {
-	if (!p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER || !p->reInitEncodeParams.encodeConfig) return g_reconf(encoder, p);
-	const double m = mul_now();
-	if (m == 1.0 || g_mul.refused == encoder) return g_reconf(encoder, p);
 	static NV_ENC_CONFIG cfg;
 	NV_ENC_RECONFIGURE_PARAMS q = *p;
 	cfg = *p->reInitEncodeParams.encodeConfig;
 	NV_ENC_RC_PARAMS &rc = cfg.rcParams;
-	const uint32_t base = rc.averageBitRate;
-	rc.averageBitRate = mul_u32(rc.averageBitRate, m);
-	rc.maxBitRate = mul_u32(rc.maxBitRate, m);
-	rc.vbvBufferSize = mul_u32(rc.vbvBufferSize, m);
-	rc.vbvInitialDelay = mul_u32(rc.vbvInitialDelay, m);
+	if (m != 1.0) {
+		rc.averageBitRate = mul_u32(rc.averageBitRate, m);
+		rc.maxBitRate = mul_u32(rc.maxBitRate, m);
+		rc.vbvBufferSize = mul_u32(rc.vbvBufferSize, m);
+		rc.vbvInitialDelay = mul_u32(rc.vbvInitialDelay, m);
+	}
+	if (cbr) { rc.rateControlMode = NV_ENC_PARAMS_RC_CBR; rc.maxBitRate = rc.averageBitRate; }
+	*sent = rc.averageBitRate;
 	q.reInitEncodeParams.encodeConfig = &cfg;
-	NVENCSTATUS r = g_reconf(encoder, &q);
+	return g_reconf(encoder, &q);
+}
+static NVENCSTATUS reconf_mul(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
+{
+	if (!p || p->version != NV_ENC_RECONFIGURE_PARAMS_VER || !p->reInitEncodeParams.encodeConfig) return g_reconf(encoder, p);
+	const double set = mul_now(), m = g_mul.refused == encoder ? 1.0 : set;
+	const bool cbr = g_set.cbr && g_mul.cbr_refused != encoder;
+	const uint32_t base = p->reInitEncodeParams.encodeConfig->rcParams.averageBitRate;
+	if (m == 1.0 && !cbr) {
+		const NVENCSTATUS r = g_reconf(encoder, p);
+		if (r == NV_ENC_SUCCESS) g_mul.cbr_live = p->reInitEncodeParams.encodeConfig->rcParams.rateControlMode == NV_ENC_PARAMS_RC_CBR;
+		return r;
+	}
+	uint32_t sent = 0;
+	NVENCSTATUS r = reconf_as(encoder, p, m, cbr, &sent);
 	if (r == NV_ENC_SUCCESS) {
+		g_mul.cbr_live = cbr;
 		g_mul.base_bps = g_mul.base_bps * 0.95 + base * 0.05;   // ~20-frame averages, for the log
-		g_mul.sent_bps = g_mul.sent_bps * 0.95 + rc.averageBitRate * 0.05;
+		g_mul.sent_bps = g_mul.sent_bps * 0.95 + sent * 0.05;
 		const double now = now_ms();
-		if (now - g_mul.logged > 10000.0) {
+		if (m != 1.0 && now - g_mul.logged > 10000.0) {
 			g_mul.logged = now;
 			rubi_log("[RuBi] bitrate %.2fx (set %.2fx): Steam Link %.0f Mbps -> %.0f Mbps, %llu brakes so far", m,
 			         g_set.multiplier, g_mul.base_bps / 1e6, g_mul.sent_bps / 1e6, (unsigned long long)g_mul.brakes);
 		}
 		return r;
 	}
-	// refused: once more with Steam Link's own bitrate. Only if that works was it the multiplier (the reconfigure
-	// can fail for other reasons, which the callers handle).
+	// refused: again without CBR, then without the multiplier. Only what makes the difference is dropped for this stream
+	// (a reconfigure can fail for other reasons, which the callers handle).
 	const char *e = g_lasterr ? g_lasterr(encoder) : "?";
 	char err[160];
 	snprintf(err, sizeof(err), "%s", e ? e : "?");
-	NVENCSTATUS r2 = g_reconf(encoder, p);
-	if (r2 == NV_ENC_SUCCESS) {
-		g_mul.refused = encoder;
-		rubi_log("[RuBi] NVENC refused the bitrate x%.2f (%d: %s): Steam Link's own bitrate for this stream", m, r, err);
+	const NVENCSTATUS first = r;
+	if (cbr) {
+		r = m == 1.0 ? g_reconf(encoder, p) : reconf_as(encoder, p, m, false, &sent);
+		if (r == NV_ENC_SUCCESS) {
+			g_mul.cbr_refused = encoder;
+			g_mul.cbr_live = false;
+			rubi_log("[RuBi] NVENC refused constant bitrate (%d: %s): Steam Link's variable bitrate for this stream", first, err);
+			return r;
+		}
 	}
-	return r2;
+	if (m != 1.0) {
+		r = cbr ? reconf_as(encoder, p, 1.0, true, &sent) : g_reconf(encoder, p);
+		if (r == NV_ENC_SUCCESS) {
+			g_mul.refused = encoder;
+			g_mul.cbr_live = cbr;
+			rubi_log("[RuBi] NVENC refused the bitrate x%.2f (%d: %s): Steam Link's own bitrate for this stream", m, first, err);
+			return r;
+		}
+		if (cbr) r = g_reconf(encoder, p);
+	}
+	return r;
 }
 
 // a reconfigure that would otherwise go to Steam Link's encoder as it is: same, plus two-pass / AQ when latched
@@ -1183,6 +1220,7 @@ static void av1_note_params(const NV_ENC_INITIALIZE_PARAMS &ip)
 		r.max = mul_u32(c->rcParams.maxBitRate, m);
 		r.vbv = mul_u32(c->rcParams.vbvBufferSize, m);
 	}
+	r.cbr = g_set.cbr ? 1 : 0;
 }
 
 // Back to Steam Link's own HEVC session for this stream. It hasn't followed the bitrate and size while AV1 ran.
@@ -1232,8 +1270,8 @@ static void timing_done(void *key, uint32_t bytes, uint32_t qp, bool av1)
 	if (av1) snprintf(extra, sizeof(extra), ", %llu keyframes so far", (unsigned long long)g_av1.keys);
 	if (av1) snprintf(more, sizeof(more), ", %zu buffers", av1::buffers());
 	if (t < 12000)    // not across a pause between streams
-		rubi_log("[RuBi] %s: %.0f fps, %.1f Mbps (asked for %.1f), encode %.2f ms avg %.2f max, average QP %.1f%s%s", av1 ? "AV1" : "HEVC",
-		         n * 1000.0 / t, g_tm.bytes * 8.0 / t / 1000.0, g_tm.ask / 1e6, g_tm.sum / n, g_tm.max, g_tm.qp / n, extra, more);
+		rubi_log("[RuBi] %s: %s, %.0f fps, %.1f Mbps (asked for %.1f), encode %.2f ms avg %.2f max, average QP %.1f%s%s", av1 ? "AV1" : "HEVC",
+		         (av1 ? av1::constant_bitrate() : g_mul.cbr_live) ? "CBR" : "VBR", n * 1000.0 / t, g_tm.bytes * 8.0 / t / 1000.0, g_tm.ask / 1e6, g_tm.sum / n, g_tm.max, g_tm.qp / n, extra, more);
 	g_tm.frames = g_tm.bytes = g_tm.qp = 0;
 	g_tm.sum = g_tm.max = 0;
 	g_tm.since = now;
@@ -1621,6 +1659,10 @@ static int av1_picture(void *encoder, ID3D11Texture2D *vr, const NV_ENC_PIC_PARA
 	a.tail = tail; a.tail_n = tail_n;
 	const int e = av1::encode(a, q, err, en);
 	if (e) return e;
+	static bool told_cbr = false;
+	const bool no_cbr = q.cbr && !av1::constant_bitrate();
+	if (no_cbr && !told_cbr) rubi_log("[RuBi] NVENC refused constant bitrate for AV1: variable bitrate for this stream");
+	if (q.cbr) told_cbr = no_cbr;
 	if (a.idr) g_av1.keys++;
 	if (mode >= 0) pack_stats(now_ms() - t0, m);
 	return 0;
@@ -1894,6 +1936,7 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 	if (g_active.load())    // the app compares its settings with this line: "Restart the stream to apply ..."
 		rubi_log("[RuBi] this stream's options: codec=%s preset=%d two_pass=%d aq=%d aq_strength=%d", g_set.av1 ? "av1" : "hevc",
 		         g_set.preset, g_set.two_pass, g_set.aq, g_set.aq_strength);
+	g_mul.refused = g_mul.cbr_refused = nullptr;    // a new session may take what the last one refused
 	// 0.4.0: two-pass / spatial AQ for this stream; 0.5.0: preset
 	g_rc = {g_active.load() && (g_set.two_pass || g_set.aq || g_set.preset), g_set.two_pass, g_set.aq,
 	        g_set.aq_strength, g_set.preset};
