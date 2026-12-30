@@ -1627,15 +1627,18 @@ static int av1_picture(void *encoder, ID3D11Texture2D *vr, const NV_ENC_PIC_PARA
 	}
 	av1::Rate q = g_av1.rate;
 	q.w = w; q.h = ph;
+	static uint32_t open_w = 0, open_h = 0;
+	const bool resized = av1::is_open() && (open_w != w || open_h != ph);     // av1::encode opens a new session for it
+	open_w = w; open_h = ph;
 	if (!av1::is_open()) {
-		const av1::Options o = {g_set.two_pass != 0, g_set.aq != 0, g_set.aq_strength, g_set.preset, g_av1.max_w, g_av1.max_h};
+		const av1::Options o = {g_set.two_pass != 0, g_set.aq != 0, g_set.aq_strength, g_set.preset};
 		ID3D11Device *dev = nullptr;
 		vr->GetDevice(&dev);
 		const int e = av1::open(dev, q, o, err, en);
 		if (dev) dev->Release();
 		if (e) return e;
-		rubi_log("[RuBi] AV1 encoder ready: %ux%u (max %ux%u), avg %.1f max %.1f Mbps, preset P%d, 4 tiles, two-pass %s, NVENC AQ %s", w, ph,
-		         o.max_w, o.max_h, q.avg / 1e6, q.max / 1e6, o.preset ? o.preset : 2, o.two_pass ? "on" : "off", o.aq ? "on" : "off");
+		rubi_log("[RuBi] AV1 encoder ready: %ux%u, avg %.1f max %.1f Mbps, preset P%d, 4 tiles, two-pass %s, NVENC AQ %s", w, ph,
+		         q.avg / 1e6, q.max / 1e6, o.preset ? o.preset : 2, o.two_pass ? "on" : "off", o.aq ? "on" : "off");
 	}
 	const bool map = av1_qmap(p, m, ph);
 	static int told;
@@ -1659,6 +1662,7 @@ static int av1_picture(void *encoder, ID3D11Texture2D *vr, const NV_ENC_PIC_PARA
 	a.tail = tail; a.tail_n = tail_n;
 	const int e = av1::encode(a, q, err, en);
 	if (e) return e;
+	if (resized) rubi_log("[RuBi] AV1 encoder opened again for %ux%u (%.0f ms with this picture)", w, ph, now_ms() - t0);
 	static bool told_cbr = false;
 	const bool no_cbr = q.cbr && !av1::constant_bitrate();
 	if (no_cbr && !told_cbr) rubi_log("[RuBi] NVENC refused constant bitrate for AV1: variable bitrate for this stream");
@@ -1866,6 +1870,12 @@ static NVENCSTATUS NVENCAPI hook_Lock(void *encoder, NV_ENC_LOCK_BITSTREAM *lb)
 			const uint8_t *b = static_cast<const uint8_t *>(o.data);
 			first = false;
 			rubi_log("[RuBi] AV1 first frame: %u bytes, starts %02x %02x %02x %02x", o.bytes, b[0], b[1], b[2], b[3]);
+		}
+		static uint32_t seen_w = 0, seen_h = 0;
+		uint32_t sw = 0, sh = 0;
+		if (av1::stream_size(static_cast<const uint8_t *>(o.data), o.bytes, &sw, &sh) && (sw != seen_w || sh != seen_h)) {
+			seen_w = sw; seen_h = sh;
+			rubi_log("[RuBi] AV1 stream size: %ux%u%s", sw, sh, sw == o.w && sh == o.h ? "" : " - NOT the picture's own size, the headset may not cope");
 		}
 		timing_done(lb->outputBitstream, o.bytes, o.avg_qp, true);
 		return NV_ENC_SUCCESS;

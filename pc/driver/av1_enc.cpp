@@ -30,6 +30,7 @@ struct Slot {
 	bool waiting = false, locked = false;   // being encoded; collected by Steam Link and not given back yet
 	std::atomic<bool> ready{false};         // waiting, and data / res are already here
 	uint64_t used = 0;
+	uint32_t w = 0, h = 0;
 	std::vector<uint8_t> tail, data;        // the marker; the picture with the marker behind it, in our own memory
 	Locked res = {};
 };
@@ -92,6 +93,9 @@ ID3D11Multithread *mt = nullptr;
 NV_ENC_CONFIG cfg;
 NV_ENC_INITIALIZE_PARAMS ip;
 Rate last = {};
+Options opts = {};
+uint64_t since = 0;              // timestamp of this session's first picture (a keyframe)
+bool started = false;
 bool cbr_refused = false;        // by NVENC, in this session
 std::vector<std::shared_ptr<Slot>> slots;   // one per bitstream buffer of Steam Link's; guarded by mx
 std::atomic<int> collecting{0};  // threads inside NvEncLockBitstream, which runs without mx
@@ -161,7 +165,7 @@ NVENCSTATUS collect(Slot &s, bool nowait)
 	const uint8_t *d = static_cast<const uint8_t *>(lb.bitstreamBufferPtr);
 	s.data.assign(d, d + lb.bitstreamSizeInBytes);
 	s.data.insert(s.data.end(), s.tail.begin(), s.tail.end());
-	s.res = {lb.frameIdx, (uint32_t)s.data.size(), (uint32_t)lb.pictureType, lb.frameAvgQP, lb.outputTimeStamp, s.data.data()};
+	s.res = {lb.frameIdx, (uint32_t)s.data.size(), (uint32_t)lb.pictureType, lb.frameAvgQP, lb.outputTimeStamp, s.data.data(), s.w, s.h};
 	api.nvEncUnlockBitstream(enc, s.out);
 	s.ready = true;
 	return NV_ENC_SUCCESS;
@@ -233,6 +237,8 @@ bool constant_bitrate()
 int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
+	opts = o;
+	started = false;
 	close(true);        // pictures from a session before this one can still be collected
 	HMODULE m = GetModuleHandleA("nvEncodeAPI64.dll");     // Steam Link has it loaded
 	typedef NVENCSTATUS(NVENCAPI *Create)(NV_ENCODE_API_FUNCTION_LIST *);
@@ -314,8 +320,10 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	ip.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 	ip.enableEncodeAsync = 1;
 	ip.enablePTD = 1;
-	ip.maxEncodeWidth = o.max_w > r.w ? o.max_w : r.w;
-	ip.maxEncodeHeight = o.max_h > r.h ? o.max_h : r.h;
+	// The picture's own size, not Steam Link's 3200x8192: some NVIDIA drivers write the maximum into the stream as the
+	// picture size, and the headset then sets up for 3264x8192 and never gets going (first user report, 1.1.0).
+	ip.maxEncodeWidth = r.w;
+	ip.maxEncodeHeight = r.h;
 	ip.encodeConfig = &cfg;
 	cbr_refused = false;
 	set_rate(r);
@@ -333,15 +341,18 @@ int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 	void *key = pic.key;
 	bool idr = pic.idr;
 	NVENCSTATUS n;
-	if (memcmp(&r, &last, sizeof(r))) {
-		const bool size = r.w != last.w || r.h != last.h;
-		if (r.w > ip.maxEncodeWidth || r.h > ip.maxEncodeHeight) { snprintf(err, en, "%ux%u is bigger than the encoder was set up for", r.w, r.h); return -1; }
+	if (r.w != last.w || r.h != last.h) {      // another size: a new session, see open()
+		ID3D11Device *d = dev;
+		d->AddRef();
+		const Options o = opts;
+		const int e = open(d, r, o, err, en);
+		d->Release();
+		if (e) return e;
+	} else if (memcmp(&r, &last, sizeof(r))) {
 		set_rate(r);
 		NV_ENC_RECONFIGURE_PARAMS rp = {};
 		rp.version = NV_ENC_RECONFIGURE_PARAMS_VER;
 		rp.reInitEncodeParams = ip;
-		rp.resetEncoder = size;
-		rp.forceIDR = size;
 		n = api.nvEncReconfigureEncoder(enc, &rp);
 		if (n != NV_ENC_SUCCESS && r.cbr && !cbr_refused) {      // once more as variable bitrate
 			cbr_refused = true;
@@ -350,9 +361,9 @@ int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 			if (api.nvEncReconfigureEncoder(enc, &rp) == NV_ENC_SUCCESS) n = NV_ENC_SUCCESS;
 			else cbr_refused = false;
 		}
-		if (n != NV_ENC_SUCCESS) return fail(err, en, "changing the bitrate or size failed", n);
-		idr |= size;
+		if (n != NV_ENC_SUCCESS) return fail(err, en, "changing the bitrate failed", n);
 	}
+	if (!started) { started = true; since = pic.timestamp; idr = true; }
 	if (!pic.event) { snprintf(err, en, "Steam Link doesn't wait for frames with an event"); return -1; }
 	Slot *s = find(key);
 	if (!s) {
@@ -392,6 +403,7 @@ int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 	s->waiting = s->locked = false;
 	s->ready = false;
 	s->used = ++pictures;
+	s->w = r.w; s->h = r.h;
 
 	D3D11_TEXTURE2D_DESC d;
 	src->GetDesc(&d);
@@ -497,6 +509,31 @@ int unlock(void *key)
 int invalidate(uint64_t ts)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
+	if (enc && started && ts < since) return 0;       // older than this session's keyframe: nothing refers to it
 	return enc ? (int)api.nvEncInvalidateRefFrames(enc, ts) : -1;
+}
+
+bool stream_size(const uint8_t *p, size_t n, uint32_t *w, uint32_t *h)
+{
+	if (n < 12 || p[0] != 0x12 || p[1] != 0 || p[2] != 0x0a || p[3] >= 0x80 || n < (size_t)p[3] + 4) return false;
+	const uint8_t *d = p + 4;
+	const size_t bits = (size_t)p[3] * 8;
+	size_t at = 0;
+	auto get = [&](int k) { uint32_t v = 0; while (k--) { v = v << 1 | (at < bits ? d[at / 8] >> (7 - at % 8) & 1u : 0u); ++at; } return v; };
+	get(3);                                           // seq_profile
+	get(1);                                           // still_picture
+	if (get(1)) get(5);                               // reduced_still_picture_header: only the level
+	else {
+		if (get(1)) return false;                     // timing info: not from NVENC as we set it up
+		const bool delay = get(1);
+		for (uint32_t k = get(5) + 1; k; --k) {       // operating points
+			get(12);
+			if (get(5) > 7) get(1);
+			if (delay && get(1)) get(4);
+		}
+	}
+	const int wb = (int)get(4) + 1, hb = (int)get(4) + 1;
+	*w = get(wb) + 1; *h = get(hb) + 1;
+	return at <= bits;
 }
 }   // namespace av1

@@ -7,7 +7,7 @@
 
 namespace av1 {
 struct Rate { uint32_t w, h, fps_num, fps_den, avg, max, vbv, cbr; };   // cbr: constant bitrate at avg
-struct Options { bool two_pass, aq; int aq_strength; int preset; uint32_t max_w, max_h; };   // preset 1-7, 0 = P2
+struct Options { bool two_pass, aq; int aq_strength; int preset; };   // preset 1-7, 0 = P2
 struct Picture {
 	ID3D11Texture2D *src;
 	void *key;                     // Steam Link's own bitstream buffer
@@ -20,7 +20,7 @@ struct Picture {
 	const uint8_t *tail;           // added after the picture's own data (the colour marker); may be null
 	uint32_t tail_n;
 };
-struct Locked { uint32_t frame_idx, bytes, pic_type, avg_qp; uint64_t timestamp; void *data; };
+struct Locked { uint32_t frame_idx, bytes, pic_type, avg_qp; uint64_t timestamp; void *data; uint32_t w, h; };   // w, h: the picture's size
 
 // All return 0 on success, else an NVENCSTATUS number (or -1); err gets a reason.
 int open(ID3D11Device *dev, const Rate &r, const Options &o, char *err, size_t en);
@@ -33,5 +33,6 @@ int invalidate(uint64_t timestamp);
 void close(bool keep = false);                 // keep: pictures on their way are finished and can still be collected
 void forget(void *key);                        // Steam Link destroyed this bitstream buffer
 size_t buffers();
+bool stream_size(const uint8_t *p, size_t n, uint32_t *w, uint32_t *h);   // the size a keyframe's sequence header gives
 bool constant_bitrate();                       // CBR is in use (asked for, and not refused)
 }

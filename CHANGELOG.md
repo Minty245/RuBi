@@ -2,6 +2,10 @@
 
 Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 
+- **1.1.1**: fixes AV1 never starting on some PCs (the stream restarted over and over, then went back to HEVC). With some
+  NVIDIA cards or drivers, the AV1 stream gave Steam Link's largest size (3200x8192) as the picture size, and the headset
+  tried to set up for that. The encoder is now opened at the picture's real size, and again when the size changes. The
+  log shows the size the stream gives (`AV1 stream size`). PC only: the headset part stays 1.2.3.
 - **1.1.0**: **AV1** as an experimental codec (`codec=av1`, RTX 40 or newer, needs the headset part 1.2.3) with every colour
   mode, RuBi AQ and Steam Link's foveation. **New app layout**: descriptions moved into ? tooltips, one choice each for the codec
   and for adaptive quantization, Quick setup buttons (Steam Link default, Recommended, Best picture), and a line that says
