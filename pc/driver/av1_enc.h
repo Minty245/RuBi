@@ -6,7 +6,7 @@
 #include <d3d11_4.h>
 
 namespace av1 {
-struct Rate { uint32_t w, h, fps_num, fps_den, avg, max, vbv; };
+struct Rate { uint32_t w, h, fps_num, fps_den, avg, max, vbv, cbr; };   // cbr: constant bitrate at avg
 struct Options { bool two_pass, aq; int aq_strength; int preset; uint32_t max_w, max_h; };   // preset 1-7, 0 = P2
 struct Picture {
 	ID3D11Texture2D *src;
@@ -33,4 +33,5 @@ int invalidate(uint64_t timestamp);
 void close(bool keep = false);                 // keep: pictures on their way are finished and can still be collected
 void forget(void *key);                        // Steam Link destroyed this bitstream buffer
 size_t buffers();
+bool constant_bitrate();                       // CBR is in use (asked for, and not refused)
 }
