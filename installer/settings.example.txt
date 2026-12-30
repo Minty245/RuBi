@@ -28,9 +28,6 @@ codec=hevc
 #   included). Above 1.0 a lost frame trims it back towards 1.0x for a moment. Leaves less room for Steam Link's error
 #   correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Works with every mode.
 multiplier=1.0
-# rate_control: vbr (default, Steam Link's own variable bitrate) or cbr (constant bitrate: keeps aiming for the same
-#   target; very calm pictures can still use less). Live. Works with every mode and codec.
-rate_control=vbr
 # adaptive: 1 = RuBi AQ, RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits, busy detailed
 #   areas fewer, like NVENC's aq but measured on the GPU in a fraction of a millisecond, so it adds no encode time.
 #   Works with Steam Link's foveation (the periphery stays cheap). Live. Use it instead of aq=1, not together.

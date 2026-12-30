@@ -92,7 +92,6 @@ ID3D11Multithread *mt = nullptr;
 NV_ENC_CONFIG cfg;
 NV_ENC_INITIALIZE_PARAMS ip;
 Rate last = {};
-bool cbr_refused = false;        // by NVENC, in this session
 std::vector<std::shared_ptr<Slot>> slots;   // one per bitstream buffer of Steam Link's; guarded by mx
 std::atomic<int> collecting{0};  // threads inside NvEncLockBitstream, which runs without mx
 uint64_t pictures = 0;
@@ -112,10 +111,8 @@ void set_rate(const Rate &r)
 	ip.encodeWidth = ip.darWidth = r.w;
 	ip.encodeHeight = ip.darHeight = r.h;
 	ip.frameRateNum = r.fps_num; ip.frameRateDen = r.fps_den ? r.fps_den : 1;
-	const bool cbr = r.cbr && !cbr_refused;
-	cfg.rcParams.rateControlMode = cbr ? NV_ENC_PARAMS_RC_CBR : NV_ENC_PARAMS_RC_VBR;
 	cfg.rcParams.averageBitRate = r.avg;
-	cfg.rcParams.maxBitRate = cbr ? r.avg : r.max;
+	cfg.rcParams.maxBitRate = r.max;
 	cfg.rcParams.vbvBufferSize = r.vbv;
 	cfg.rcParams.vbvInitialDelay = 0;
 	last = r;
@@ -224,12 +221,6 @@ size_t buffers()
 	return slots.size();
 }
 
-bool constant_bitrate()
-{
-	std::lock_guard<std::recursive_mutex> lk(mx);
-	return enc && last.cbr && !cbr_refused;
-}
-
 int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 {
 	std::lock_guard<std::recursive_mutex> lk(mx);
@@ -282,6 +273,7 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	cfg.gopLength = NVENC_INFINITE_GOPLENGTH;
 	cfg.frameIntervalP = 1;
 	cfg.rcParams.version = NV_ENC_RC_PARAMS_VER;
+	cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_VBR;
 	cfg.rcParams.multiPass = o.two_pass ? NV_ENC_TWO_PASS_QUARTER_RESOLUTION : NV_ENC_MULTI_PASS_DISABLED;
 	cfg.rcParams.enableAQ = o.aq ? 1 : 0;
 	cfg.rcParams.aqStrength = o.aq ? (uint32_t)o.aq_strength : 0;
@@ -317,7 +309,6 @@ int open(ID3D11Device *d, const Rate &r, const Options &o, char *err, size_t en)
 	ip.maxEncodeWidth = o.max_w > r.w ? o.max_w : r.w;
 	ip.maxEncodeHeight = o.max_h > r.h ? o.max_h : r.h;
 	ip.encodeConfig = &cfg;
-	cbr_refused = false;
 	set_rate(r);
 	n = api.nvEncInitializeEncoder(enc, &ip);
 	if (n != NV_ENC_SUCCESS) return stop("AV1 encoder refused Steam Link's settings", n);
@@ -343,13 +334,6 @@ int encode(const Picture &pic, const Rate &r, char *err, size_t en)
 		rp.resetEncoder = size;
 		rp.forceIDR = size;
 		n = api.nvEncReconfigureEncoder(enc, &rp);
-		if (n != NV_ENC_SUCCESS && r.cbr && !cbr_refused) {      // once more as variable bitrate
-			cbr_refused = true;
-			set_rate(r);
-			rp.reInitEncodeParams = ip;
-			if (api.nvEncReconfigureEncoder(enc, &rp) == NV_ENC_SUCCESS) n = NV_ENC_SUCCESS;
-			else cbr_refused = false;
-		}
 		if (n != NV_ENC_SUCCESS) return fail(err, en, "changing the bitrate or size failed", n);
 		idr |= size;
 	}

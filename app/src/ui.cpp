@@ -94,8 +94,6 @@ const std::pair<const char *, const char *> kText[] = {
     {"setting.aqsel.off", "Off"},
     {"setting.codec.hevc", "HEVC"},
     {"setting.codec.av1", "AV1"},
-    {"setting.rate_control.vbr", "Variable"},
-    {"setting.rate_control.cbr", "Constant"},
     {"why.colour_mode", "Needs a colour mode"},
     {"why.rubi_aq", "RuBi AQ needs a colour mode"},
     {"restart.notice", "Restart the stream to apply: {settings}"},
@@ -172,8 +170,6 @@ const RowDef kRows[] = {
      "more; negative the other way. 0 is a good start.", false, -10, 20, 1, Fmt::Signed},
     {"multiplier", "Bitrate multiplier",
      "Multiplies Steam Link's own bitrate, with no file patches (the dongle's limit included). It follows Steam Link's target up and down, and after a lost frame it trims back towards 1.0x for a moment. Above 1.0 leaves less room for Steam Link's error correction, so it can cause retransmits, mostly on Wi-Fi: raise it in small steps. Above about 1.5, Steam Link sends more than its own estimate of what the link can carry. Live.", false, 0.5f, 2.0f, 0.05f, Fmt::Mul},
-    {"rate_control", "Rate control",
-     "Variable is Steam Link's own way: the bitrate can drop when a picture is easy to encode and peak about 15% above the target. Constant keeps aiming for the target, so it stays steadier. Very calm pictures can still use less; nothing is padded. Works with HEVC and AV1, in every colour mode. Live.", true, 0, 1, 1, Fmt::Int},
     {"adaptive", "RuBi AQ",
      "Measures detail across the picture on the GPU: flat areas (sky, walls, gradients) get more bits, busy detail "
      "fewer, where artefacts are harder to see. Live, with a full colour mode on (not with Off)."
@@ -208,7 +204,6 @@ const CostDef kCosts[] = {
     {"luma_adjust", "none", "Latency: none on its own"},
     {"colour_qp", "none", "Latency: none"},
     {"multiplier", "unknown", "Latency: not measured yet; above 1.0 can cause retransmits"},
-    {"rate_control", "unknown", "Latency: not measured yet"},
     {"adaptive", "low", "Latency: low, about +0.1 ms"},
     {"adaptive_strength", "none", "Latency: none on its own"},
     {"faster_recovery", "none", "Latency: none"},
@@ -259,7 +254,7 @@ const std::vector<CardDef> kCards = {
     {"link", "picture", "Bitrate and smoothness",
      "Faster stall recovery and No reset on a slow frame change Steam Link's own pacing, in memory while Steam Link runs. "
      "If another tool already changes Steam Link's pacing, set these in one place only.",
-     {"multiplier", "rate_control", "faster_recovery", "no_slow_reset"}},
+     {"multiplier", "faster_recovery", "no_slow_reset"}},
     {"tuning", "advanced", "Fine tuning",
      "Experimental. Steam Link's own encoder settings are already tuned for low latency; most of these trade latency for "
      "quality. The defaults are a good place to stay.",
@@ -405,14 +400,6 @@ struct App::Impl {
             if (av1) set_tag(r, "codec");
             return true;
         }
-        if (key == "rate_control") {
-            const bool cbr = settings.get("rate_control") > 0.5;
-            r.label = T("setting.rate_control.name", row_def("rate_control")->label);
-            r.seg = true;
-            r.changed = cbr;
-            r.opts = {{"vbr", TK("setting.rate_control.vbr"), !cbr}, {"cbr", TK("setting.rate_control.cbr"), cbr}};
-            return true;
-        }
         if (key == "aqsel") {
             const bool rubi = settings.get("adaptive") > 0.5, nvenc = settings.get("aq") > 0.5, off = colour_off();
             r.label = TK("setting.aqsel.name");
@@ -464,7 +451,7 @@ struct App::Impl {
             (settings.get("adaptive") > 0.5) != (q.adaptive > 0.5) || (settings.get("two_pass") > 0.5) != (q.two_pass > 0.5) ||
             settings.get("aq") > 0.5) return false;
         if (q.mode >= 0) return is_def("adaptive_strength");
-        for (const char *k : {"multiplier", "rate_control", "faster_recovery", "no_slow_reset", "preset", "gpu_priority"})
+        for (const char *k : {"multiplier", "faster_recovery", "no_slow_reset", "preset", "gpu_priority"})
             if (!is_def(k)) return false;
         return true;
     }
@@ -729,8 +716,6 @@ struct App::Impl {
                 if (id == m.id) settings.set("mode", m.value);
         } else if (key == "codec") {
             settings.set("codec", id == "av1");
-        } else if (key == "rate_control") {
-            settings.set("rate_control", id == "cbr");
         } else if (key == "aqsel") {
             if (id == "rubi" && colour_off()) return;
             settings.set("adaptive", id == "rubi");

@@ -5,7 +5,7 @@ Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 - **1.1.0** (not released yet): **AV1** as an experimental codec (`codec=av1`, RTX 40 or newer, needs the headset part 1.2.3) with every colour
   mode, RuBi AQ and Steam Link's foveation. **New app layout**: descriptions moved into ? tooltips, one choice each for the codec
   and for adaptive quantization, Quick setup buttons (Steam Link default, Recommended, Best picture), and a line that says
-  when the stream needs a restart. **Constant bitrate** (`rate_control=cbr`, live) as an alternative to Steam Link's variable one. Sliders move from step to step. Fixes a possible SteamVR crash after changing the stream size (HEVC too). The log shows
+  when the stream needs a restart. Sliders move from step to step. Fixes a possible SteamVR crash after changing the stream size (HEVC too). The log shows
   encode time and bitrate every 10 s.
 - **1.0.3**: fixes the headset installer stopping with "Permission denied (publickey,password)" before it asked for
   the password (Windows PowerShell treated ssh's failed key check as fatal). It now uses Windows' own ssh, adds its key

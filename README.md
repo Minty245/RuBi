@@ -23,7 +23,6 @@ PC; the app shows the same rating next to each setting)
 | Colour **4:4:4** | about +2 ms | Mild |
 | Colour **4:2:2** | about +2 ms | Mild |
 | Bitrate multiplier | not measured yet; above 1.0 can cause retransmits | ? |
-| Rate control: Constant | not measured yet | ? |
 | RuBi AQ | about +0.1 ms | Low |
 | Colour quality offset, luma adjustment | none on their own (part of the colour modes above) | None |
 | Faster stall recovery, no reset on a slow frame | none: they change how Steam Link recovers from hitches | None |
@@ -158,11 +157,6 @@ also edit by hand (`settings.example.txt` documents every line). Changes apply w
   link estimate, so above about `1.5` RuBi sends more than Steam Link thinks the link can carry. Raise it in small
   steps and watch the retransmit count in Steam Link's debug overlay. Works with every colour mode, Off included. Switches live;
   `rubi.log` shows the bitrate before and after every 10 s (`bitrate 1.20x ...`).
-- `rate_control`: `vbr` (default) is Steam Link's own variable bitrate: it can drop when a picture is easy to encode and
-  peak about 15% above the target. `cbr` (app: Stream > Bitrate and smoothness > Rate control) is NVENC's constant bitrate at the same target, which
-  keeps aiming for the target. Very calm pictures can still use fewer bits; RuBi doesn't pad them. Works with HEVC and AV1,
-  every colour mode (Off included) and the multiplier. Switches live; every 10 s `rubi.log` shows which one is in use, the
-  bitrate asked for and the bitrate really used.
 - `adaptive`: `1` turns on RuBi AQ, RuBi's own adaptive quantisation: flat areas (sky, walls, gradients) get more bits and
   busy, detailed areas fewer, where the errors are hidden. It does the job of NVENC's `aq` in a small GPU pass instead
   of inside NVENC (about 0.1 ms per frame, no extra encode time), and it keeps Steam Link's foveation (the periphery

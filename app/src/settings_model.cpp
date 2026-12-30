@@ -32,7 +32,6 @@ const Def kDefaults[] = {
     {"luma_adjust", 1, "4:2:2 only: corrects brightness for the headset's colour reconstruction"},
     {"colour_qp", 0, "quality offset for the packed colour (-10..20; positive = fewer bits for colour)"},
     {"multiplier", 1, "Steam Link's bitrate x this, 0.5..2.0 (live; above 1.0 can cause retransmits)"},
-    {"rate_control", 0, "vbr (Steam Link's own) | cbr (constant bitrate; live)"},
     {"adaptive", 0, "RuBi's own adaptive quantisation (live)"},
     {"adaptive_strength", 1, "0.2..3"},
     {"two_pass", 0, "NVENC two-pass (next stream start; adds encode time)"},
@@ -89,7 +88,6 @@ double parse_value(const std::string &k, const std::string &v)
         return 1;
     }
     if (k == "codec") return !strncmp(v.c_str(), "av1", 3) || !strncmp(v.c_str(), "AV1", 3) ? 1 : 0;
-    if (k == "rate_control") return !strncmp(v.c_str(), "cbr", 3) || !strncmp(v.c_str(), "CBR", 3) ? 1 : 0;
     if (k == "preset") {
         int n = atoi(v.c_str() + (v[0] == 'p' || v[0] == 'P'));
         return n >= 1 && n <= 7 ? n : 0;
@@ -101,7 +99,6 @@ std::string value_text(const std::string &k, double v)
 {
     if (k == "mode") return v >= 3.5 ? "444f" : v >= 2.5 ? "444" : v < 0 ? "off" : "422";
     if (k == "codec") return v > 0.5 ? "av1" : "hevc";
-    if (k == "rate_control") return v > 0.5 ? "cbr" : "vbr";
     char b[32];
     if (std::fabs(v - std::round(v)) < 1e-6) snprintf(b, sizeof(b), "%.0f", v);
     else snprintf(b, sizeof(b), "%.2f", v);
