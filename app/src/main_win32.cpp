@@ -17,6 +17,9 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <atomic>
+#include <memory>
+#include <thread>
 
 #include "settings_model.h"
 #include "ui.h"
@@ -288,6 +291,11 @@ int run_desktop(HINSTANCE inst, const std::string &show)
     hooks.open_path = open_path;
     hooks.run_headset = run_headset;
     hooks.steamvr_running = steamvr_running;
+    {   // on its own thread, so the window opens at once; the answer shows up when it's there
+        auto av1 = std::make_shared<std::atomic<int>>((int)rubi::Av1::Unknown);
+        std::thread([av1] { *av1 = (int)rubi::av1_support(); }).detach();
+        hooks.av1 = [av1] { return (rubi::Av1)av1->load(); };
+    }
     hooks.install_dir = install_dir().u8string();
     hooks.version = app_version();
     {

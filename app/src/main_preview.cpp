@@ -82,6 +82,7 @@ int main(int argc, char **argv)
     hooks.run_headset = [](const std::string &w) { fprintf(stderr, "[headset] %s\n", w.c_str()); };
     hooks.install_dir = getenv("RUBI_INSTALL_DIR") ? getenv("RUBI_INSTALL_DIR") : ".";
     hooks.version = "1.0.0";
+    if (const char *a = getenv("RUBI_FAKE_AV1")) { const int v = atoi(a); hooks.av1 = [v] { return (rubi::Av1)v; }; }   // -1..2, see av1_support.h
     if (getenv("RUBI_FAKE_STEAMVR")) hooks.steamvr_running = [] { return true; };   // preview a live stream
     rubi::App app(ctx, assets, hooks);
     if (!app.ok()) { fprintf(stderr, "document failed to load\n"); return 1; }

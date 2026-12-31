@@ -94,6 +94,8 @@ const std::pair<const char *, const char *> kText[] = {
     {"setting.aqsel.off", "Off"},
     {"setting.codec.hevc", "HEVC"},
     {"setting.codec.av1", "AV1"},
+    {"setting.codec.no_card", "AV1 needs an RTX 40 series card or newer"},
+    {"setting.codec.old_driver", "AV1 needs a newer NVIDIA driver"},
     {"setting.rate_control.vbr", "Variable"},
     {"setting.rate_control.cbr", "Constant"},
     {"why.colour_mode", "Needs a colour mode"},
@@ -329,7 +331,7 @@ struct Tip {
 };
 struct Item {
     Rml::String id, label;
-    bool on = false;
+    bool on = false, off = false;
 };
 struct Stat {
     Rml::String id, label, value, unit;
@@ -349,6 +351,7 @@ struct App::Impl {
     std::filesystem::path steam_logs = steam_logs_dir();
     std::string bundled;
     double next_status = 0, next_poll = 0;
+    Av1 av1_card = Av1::Unknown;
     bool in_update = false, visible_change = true, vr_up = true;
     Rml::ElementDocument *doc = nullptr;
     Rml::DataModelHandle model;
@@ -371,6 +374,10 @@ struct App::Impl {
     Impl(Rml::Context *c, PlatformHooks h) : ctx(c), hooks(std::move(h)), dir(data_dir()), settings(dir) {}
 
     bool is_def(const std::string &key) const { return std::fabs(settings.get(key) - settings.def(key)) < 1e-4; }
+
+    // false: AV1 can't work on this PC, so it can't be chosen. Not known counts as fine; the driver falls back to HEVC and says why.
+    bool av1_ok() const { return status.av1 || (av1_card != Av1::No && av1_card != Av1::OldDriver); }
+    const Rml::String av1_why() const { return TK(av1_card == Av1::OldDriver ? "setting.codec.old_driver" : "setting.codec.no_card"); }
 
     bool colour_off() const { return settings.get("mode") < 0; }
 
@@ -401,8 +408,9 @@ struct App::Impl {
             r.label = T("setting.codec.name", row_def("codec")->label);
             r.seg = true;
             r.changed = !is_def("codec");
-            r.opts = {{"hevc", TK("setting.codec.hevc"), !av1}, {"av1", TK("setting.codec.av1"), av1}};
-            if (av1) set_tag(r, "codec");
+            r.opts = {{"hevc", TK("setting.codec.hevc"), !av1}, {"av1", TK("setting.codec.av1"), av1, !av1_ok()}};
+            if (!av1_ok()) { r.tag = av1_why(); r.tagc = av1 ? "mild" : "none"; }
+            else if (av1) set_tag(r, "codec");
             return true;
         }
         if (key == "rate_control") {
@@ -471,7 +479,7 @@ struct App::Impl {
     void on_quick(const std::string &id)
     {
         for (const QuickDef &q : quick_defs()) {
-            if (id != q.id) continue;
+            if (id != q.id || (q.codec > 0.5 && !av1_ok())) continue;
             if (q.mode < 0) settings.reset_all();
             settings.set("mode", q.mode);
             settings.set("codec", q.codec);
@@ -511,7 +519,7 @@ struct App::Impl {
         } else if (key == "quick") {
             for (const QuickDef &q : quick_defs()) {
                 const std::string k = std::string("quick.") + q.id;
-                tips.push_back({TK((k + ".label").c_str()), TK((k + ".description").c_str()), "", ""});
+                tips.push_back({TK((k + ".label").c_str()), TK((k + ".description").c_str()), q.codec > 0.5 && !av1_ok() ? av1_why() : Rml::String(), "mild"});
             }
             tips.push_back({"", TK("quick.note"), "", ""});
         } else if (key.rfind("card.", 0) == 0) {
@@ -563,7 +571,7 @@ struct App::Impl {
         quick_name = TK("quick.name");
         quick.clear();
         for (const QuickDef &q : quick_defs())
-            quick.push_back({q.id, TK((std::string("quick.") + q.id + ".label").c_str()), quick_on(q)});
+            quick.push_back({q.id, TK((std::string("quick.") + q.id + ".label").c_str()), quick_on(q), q.codec > 0.5 && !av1_ok()});
         cards.clear();
         for (const CardDef &c : kCards) {
             if (section != c.section) continue;
@@ -728,6 +736,7 @@ struct App::Impl {
             for (const ModeDef &m : kModes)
                 if (id == m.id) settings.set("mode", m.value);
         } else if (key == "codec") {
+            if (id == "av1" && !av1_ok()) return;
             settings.set("codec", id == "av1");
         } else if (key == "rate_control") {
             settings.set("rate_control", id == "cbr");
@@ -799,6 +808,7 @@ struct App::Impl {
             h.RegisterMember("id", &Item::id);
             h.RegisterMember("label", &Item::label);
             h.RegisterMember("on", &Item::on);
+            h.RegisterMember("off", &Item::off);
         }
         c.RegisterArray<std::vector<Item>>();
         if (auto h = c.RegisterStruct<Stat>()) {
@@ -940,6 +950,7 @@ App::App(Rml::Context *ctx, const std::string &assets_dir, PlatformHooks hooks) 
     g_tx.load();
     d->status = read_status(d->dir);
     d->vr_up = d->hooks.steamvr_running ? d->hooks.steamvr_running() : true;
+    if (d->hooks.av1) d->av1_card = d->hooks.av1();
     d->refresh_files();
     if (d->headset.version.empty() || d->headset.removed) d->fold = "ssh";   // not installed yet: the first steps are open
     read_latest_capture(d->steam_logs, d->capture);
@@ -972,6 +983,8 @@ bool App::tick()
     if (!d->settings.flush(now)) d->rebuild();   // shows the write error
     if (now >= d->next_poll) {
         d->next_poll = now + 0.25;
+        const Av1 card = d->hooks.av1 ? d->hooks.av1() : Av1::Unknown;
+        if (card != d->av1_card) { d->av1_card = card; d->rebuild(); }
         if (d->settings.poll()) d->rebuild();
     }
     if (now >= d->next_status) {

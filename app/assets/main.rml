@@ -30,6 +30,7 @@
 		.pill { height: 32dp; line-height: 32dp; padding: 0 14dp; border-radius: 17dp; border-width: 1dp; border-color: #2f2f3c; margin-left: 8dp;
 		        font-size: 13dp; font-weight: 500; color: #b9b9c6; cursor: pointer; }
 		.pill:hover { color: #ededf2; border-color: #4a4a5a; }
+		.pill.off, .pill.off:hover { color: #6b6b7a; border-color: #23232d; cursor: arrow; }
 		.pill.on { color: #4fe0c8; border-color: #4fe0c8; background-color: #4fe0c81f; }
 
 		/* the ? next to a name: hover for its text, click to keep it open */
@@ -128,7 +129,7 @@
 			<div id="quick" data-if="section == 'picture'">
 				<span class="ql">{{quick_name}}</span>
 				<div class="q" data-event-mouseover="tiphover('quick')" data-event-mouseout="tipleave()" data-event-mousedown="tippin('quick')">?</div>
-				<div class="pill" data-for="p : quick" data-class-on="p.on" data-event-click="quickset(p.id)">{{p.label}}</div>
+				<div class="pill" data-for="p : quick" data-class-on="p.on" data-class-off="p.off" data-event-click="quickset(p.id)">{{p.label}}</div>
 			</div>
 		</div>
 
