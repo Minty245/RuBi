@@ -28,4 +28,4 @@ misbehaves after an update, set Colour to Off in the app; if that doesn't fix it
 
 Settings: the app, or %LOCALAPPDATA%\RuBi\settings.txt (settings.example.txt documents every line).
 Logs: PC %LOCALAPPDATA%\RuBi\logs\rubi.log; headset /tmp/slp_layer/ ("HEVC FULL COLOUR" lines).
-Undo: Settings > Apps or Uninstall.cmd; Headset > Remove from the Frame in the app for the headset part.
+Undo: Settings > Apps or Uninstall.cmd, with the Frame on: it offers to remove the headset part from the Frame too.

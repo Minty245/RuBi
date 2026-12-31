@@ -16,6 +16,7 @@
     -Reboot / -NoReboot   reboot the Frame afterwards / don't (default: the Frame asks)
     -Package <file>       install this Frame package instead of the one in frame\
     -NoKey                don't use or set up the sign-in key
+    -Yes                  with -Uninstall: don't ask whether to remove it (the PC uninstaller has asked already)
 #>
 param(
     [string]$Frame = '',
@@ -25,6 +26,7 @@ param(
     [switch]$NoReboot,
     [string]$Package = '',
     [switch]$NoKey,
+    [switch]$Yes,
     [switch]$FromApp    # started from the app: keep the window open at the end
 )
 $ErrorActionPreference = 'Stop'
@@ -129,25 +131,39 @@ try {
     $rb = if ($Reboot) { ' --reboot' } elseif ($NoReboot) { ' --no-reboot' } else { '' }
 
     if ($Uninstall) {
-        Write-Host ''
-        Write-Host 'This removes the headset part (~/.local/lib/slp and its Vulkan layer file) from the Frame, and this'
-        Write-Host 'PC''s sign-in key from ~/.ssh/authorized_keys there.'
-        Write-Host 'Steam Link Pyrowave uses the same headset part: if you also use Pyrowave, it stops working too.'
-        if ("$(Read-Host 'Remove it? [y/N]')".Trim() -notmatch '^[yY]') { Write-Host 'Nothing changed.'; Finish 0 }
+        if (-not $Yes) {
+            Write-Host ''
+            Write-Host 'This removes the headset part (~/.local/lib/slp and its Vulkan layer file) from the Frame, and this'
+            Write-Host 'PC''s sign-in key from ~/.ssh/authorized_keys there.'
+            Write-Host 'Steam Link Pyrowave uses the same headset part: if you also use Pyrowave, it stops working too.'
+            if ("$(Read-Host 'Remove it? [y/N]')".Trim() -notmatch '^[yY]') { Write-Host 'Nothing changed.'; Finish 0 }
+        }
+        # Asked here, not by uninstall.sh: a reboot drops the connection, and ssh reports that exactly like a Frame it
+        # never reached (255). So the removal is a session of its own that has to succeed, and the reboot comes after it.
+        $restart = if ($Reboot) { $true } elseif ($NoReboot) { $false }
+                   else { "$(Read-Host 'Reboot the Frame afterwards to finish? [Y/n]')".Trim() -notmatch '^[nN]' }
         $haveKey = Test-Key $target
         if (-not $haveKey) { Write-Host "Connecting to $target (ssh asks for the Frame password)..." }
         $unkey = ''
         if (Test-Path "$key.pub") {
-            # the key line goes first: a reboot at the end of uninstall.sh ends the session
+            # goes last, together with the reboot: the sessions before it still sign in with the key
             $pub = Get-PublicKey
             $unkey = "f=~/.ssh/authorized_keys; if [ -f `$f ]; then (umask 077; grep -vxF '$pub' `$f > `$f.rubi; mv `$f.rubi `$f); fi; "
         }
-        & $sshExe @(Get-SshArgs) -t $target "$unkey[ -f ~/.local/lib/slp/uninstall.sh ] && bash ~/.local/lib/slp/uninstall.sh$rb || echo 'The headset part was not installed.'"
-        # a reboot ends the SSH session, so ssh may report the dropped connection (255)
-        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 255) { throw "Removing failed (ssh exit code $LASTEXITCODE; see the messages above)." }
+        $quiet = if ($restart) { " | grep -v '^Not rebooting'" } else { '' }     # it reboots right after
+        $remove = "if [ -f ~/.local/lib/slp/uninstall.sh ]; then bash ~/.local/lib/slp/uninstall.sh --no-reboot$quiet; else echo 'The headset part was not installed.'; fi"
+        if (-not $restart) { $remove = "$remove && { $unkey true; }" }
+        & $sshExe @(Get-SshArgs) -t $target $remove
+        if ($LASTEXITCODE -eq 255) { throw 'Could not sign in to the Frame, so nothing was removed there. Is it on and awake, with SSH turned on, and is the address right?' }
+        if ($LASTEXITCODE -ne 0) { throw "Removing failed (ssh exit code $LASTEXITCODE; see the messages above)." }
         $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = ''; $s['removed'] = '1'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
         Save-State $s
         Write-Host 'Headset part removed.' -ForegroundColor Green
+        if ($restart) {
+            Write-Host 'Rebooting the Frame. If it does not restart by itself, please reboot it by hand.'
+            if (-not $haveKey) { Write-Host 'ssh asks for the Frame password once more for this.' }
+            & $sshExe @(Get-SshArgs) -t $target "$unkey systemctl reboot 2>/dev/null || sudo systemctl reboot"
+        }
         Finish 0
     }
 

@@ -218,9 +218,10 @@ each, with nothing else changed:
 
 ## Uninstall
 
-*Settings > Apps > RuBi*, or `Uninstall.cmd`. Settings, logs and the SSH key are kept (in
-`%LOCALAPPDATA%\RuBi`; delete that folder to remove them). The headset part stays on
-the Frame (it does nothing to normal streams); remove it first from the app's Headset page if you want it gone too.
+*Settings > Apps > RuBi*, or `Uninstall.cmd`, with SteamVR closed and the Frame on. It offers to remove the headset part
+from the Frame over SSH too, along with this PC's sign-in key. If you still use Steam Link Pyrowave, say no: it uses the same
+headset part. Without SSH, run `~/.local/lib/slp/uninstall.sh` on the Frame in Desktop Mode. Settings and logs are kept in
+`%LOCALAPPDATA%\RuBi`; delete that folder to remove them.
 To switch full colour off without uninstalling, choose **Off** in the app, or create an empty file
 `%TEMP%\rubi_off` (read when SteamVR starts) to keep the driver from loading.
 

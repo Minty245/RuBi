@@ -2,6 +2,9 @@
 
 Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 
+- **1.1.2**: the **uninstaller also removes the headset part** from the Frame over SSH, along with this PC's sign-in key. It asks
+  first, and if the Frame can't be reached you can try again, remove only the PC part, or cancel. Fixes *Remove from the
+  Frame* saying "Headset part removed" when it never reached the Frame. PC only: the headset part stays 1.2.3.
 - **1.1.1**: fixes AV1 never starting on some PCs (the stream restarted over and over, then went back to HEVC). With some
   NVIDIA cards or drivers, the AV1 stream gave Steam Link's largest size (3200x8192) as the picture size, and the headset
   tried to set up for that. The encoder is now opened at the picture's real size, and again when the size changes. The

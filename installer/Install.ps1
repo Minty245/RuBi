@@ -126,7 +126,7 @@ Set-ItemProperty -Path $key -Name DisplayVersion -Value $version
 Set-ItemProperty -Path $key -Name Publisher -Value 'RuBi'
 Set-ItemProperty -Path $key -Name InstallLocation -Value $dest
 Set-ItemProperty -Path $key -Name DisplayIcon -Value $exe
-Set-ItemProperty -Path $key -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$un`""
+Set-ItemProperty -Path $key -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$un`" -Pause"
 Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
 
