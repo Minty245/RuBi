@@ -1,0 +1,96 @@
+// Test stand-in for driver_vrlink.so: the call sequence of a real session (observer log, RX 9070 XT, 2026-12-31) with Steam
+// Link's own RGB -> YUV shaders ($VRLINK_SHADERS, from a SteamVR install; not part of this repo) and an atlas from $ATLAS
+// (W x 4W RGBA16F). Writes what it would send (parameter sets left out) to $OUT/picN.hevc.
+#include <vulkan/vulkan.h>
+#include <vk_video/vulkan_video_codec_h265std_encode.h>
+#include <dlfcn.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#define CK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) { fprintf(stderr, "vrlink: %s = %d\n", #x, r_); exit(3); } } while (0)
+#define F(n) auto n = (PFN_##n)gipa(inst, #n); if (!n) { fprintf(stderr, "no %s\n", #n); exit(4); }
+#define G(n) auto n = (PFN_##n)vkGetDeviceProcAddr(dev, #n); if (!n) { fprintf(stderr, "no %s\n", #n); exit(4); }
+static std::vector<uint32_t> load(const std::string &f) { FILE *p = fopen(f.c_str(), "rb"); if (!p) { fprintf(stderr, "no %s\n", f.c_str()); exit(5); } fseek(p, 0, SEEK_END); std::vector<uint32_t> v((ftell(p) + 3) / 4); rewind(p); if (fread(v.data(), 1, v.size() * 4, p) == 0) exit(5); fclose(p); return v; }
+static VKAPI_ATTR VkBool32 VKAPI_CALL dbg(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT *d, void *) { fprintf(stderr, "VALIDATION: %s\n", d->pMessage); return 0; }
+extern "C" __attribute__((visibility("default"))) void Activate(int frames, uint32_t W, int resets)
+{
+	const uint32_t HH = 4 * W; const std::string sh = getenv("VRLINK_SHADERS"), out = getenv("OUT");
+	void *l = dlopen("libvulkan.so.1", RTLD_NOW); if (!l) { fprintf(stderr, "%s\n", dlerror()); exit(2); }
+	auto gipa = (PFN_vkGetInstanceProcAddr)dlsym(l, "vkGetInstanceProcAddr"); auto vkCreateInstance = (PFN_vkCreateInstance)gipa(nullptr, "vkCreateInstance");
+	VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO}; ai.apiVersion = VK_API_VERSION_1_3; const char *ie[] = {"VK_EXT_debug_utils"};
+	VkDebugUtilsMessengerCreateInfoEXT dm{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT}; dm.messageSeverity = 0x1100; dm.messageType = 7; dm.pfnUserCallback = dbg;
+	VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, &dm, 0, &ai, 0, nullptr, 1, ie}; VkInstance inst; CK(vkCreateInstance(&ic, nullptr, &inst));
+	F(vkEnumeratePhysicalDevices) F(vkCreateDevice) F(vkGetDeviceProcAddr) F(vkGetPhysicalDeviceVideoCapabilitiesKHR) F(vkGetPhysicalDeviceMemoryProperties) F(vkDestroyInstance)
+	uint32_t n = 8; VkPhysicalDevice pds[8]; CK(vkEnumeratePhysicalDevices(inst, &n, pds)); VkPhysicalDevice pd = pds[0];
+	float pr = 1; VkDeviceQueueCreateInfo qc{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, 0, 1, &pr}; const char *ex[] = {"VK_KHR_video_queue", "VK_KHR_video_encode_queue", "VK_KHR_video_encode_h265"};
+	VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES}; f13.synchronization2 = 1; VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13}; f12.timelineSemaphore = f12.hostQueryReset = 1;
+	VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12}; f2.features.shaderStorageImageWriteWithoutFormat = 1;
+	VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, 0, 1, &qc, 0, nullptr, 3, ex}; VkDevice dev; CK(vkCreateDevice(pd, &dc, nullptr, &dev));
+	G(vkGetDeviceQueue) G(vkCreateImage) G(vkGetImageMemoryRequirements) G(vkAllocateMemory) G(vkBindImageMemory) G(vkCreateImageView) G(vkCreateBuffer) G(vkGetBufferMemoryRequirements) G(vkBindBufferMemory) G(vkMapMemory) G(vkCreateQueryPool) G(vkResetQueryPool) G(vkGetQueryPoolResults) G(vkCreateShaderModule)
+	G(vkCreateDescriptorSetLayout) G(vkCreateDescriptorPool) G(vkCreatePipelineLayout) G(vkCreateComputePipelines) G(vkAllocateDescriptorSets) G(vkUpdateDescriptorSets) G(vkCreateCommandPool) G(vkAllocateCommandBuffers) G(vkBeginCommandBuffer) G(vkEndCommandBuffer) G(vkResetCommandBuffer) G(vkQueueSubmit) G(vkQueueWaitIdle)
+	G(vkCmdBindPipeline) G(vkCmdBindDescriptorSets) G(vkCmdDispatch) G(vkCmdPipelineBarrier) G(vkCmdPipelineBarrier2) G(vkCmdBeginQuery) G(vkCmdEndQuery) G(vkCmdBeginVideoCodingKHR) G(vkCmdControlVideoCodingKHR) G(vkCmdEncodeVideoKHR) G(vkCmdEndVideoCodingKHR) G(vkCreateVideoSessionKHR) G(vkDestroyVideoSessionKHR)
+	G(vkCreateVideoSessionParametersKHR) G(vkGetEncodedVideoSessionParametersKHR) G(vkDestroyVideoSessionParametersKHR) G(vkDestroyQueryPool) G(vkDestroyDevice) G(vkDestroyBuffer) G(vkFreeMemory) G(vkDestroyImage) G(vkDestroyImageView) G(vkCmdCopyBufferToImage) G(vkDestroyShaderModule) G(vkDestroyPipeline) G(vkDestroyPipelineLayout) G(vkDestroyDescriptorPool) G(vkDestroyDescriptorSetLayout) G(vkDestroyCommandPool)
+	VkQueue q; vkGetDeviceQueue(dev, 0, 0, &q); VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(pd, &mp); std::vector<VkDeviceMemory> mems; std::vector<VkImageView> vws; std::vector<VkImage> ims;
+	auto alloc = [&](const VkMemoryRequirements &r) { uint32_t t = 0; while (!(r.memoryTypeBits >> t & 1)) t++; VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, r.size, t}; VkDeviceMemory m; CK(vkAllocateMemory(dev, &a, nullptr, &m)); mems.push_back(m); return m; };
+	auto image = [&](uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags u, VkImageCreateFlags fl, const void *pn) { VkImageCreateInfo c{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, pn, fl, VK_IMAGE_TYPE_2D, f, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, u}; VkImage i; CK(vkCreateImage(dev, &c, nullptr, &i)); VkMemoryRequirements r; vkGetImageMemoryRequirements(dev, i, &r); CK(vkBindImageMemory(dev, i, alloc(r), 0)); ims.push_back(i); return i; };
+	auto view = [&](VkImage i, VkFormat f, VkImageAspectFlags a, VkImageUsageFlags u) { VkImageViewUsageCreateInfo us{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, nullptr, u}; VkImageViewCreateInfo c{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, u ? &us : nullptr, 0, i, VK_IMAGE_VIEW_TYPE_2D, f, {}, {a, 0, 1, 0, 1}}; VkImageView v; CK(vkCreateImageView(dev, &c, nullptr, &v)); vws.push_back(v); return v; };
+	auto buffer = [&](VkDeviceSize s, VkBufferUsageFlags u, void **p) { VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, s, u}; VkBuffer b; CK(vkCreateBuffer(dev, &c, nullptr, &b)); VkMemoryRequirements r; vkGetBufferMemoryRequirements(dev, b, &r); auto m = alloc(r); CK(vkBindBufferMemory(dev, b, m, 0)); CK(vkMapMemory(dev, m, 0, VK_WHOLE_SIZE, 0, p)); return b; };
+	const VkFormat P010 = VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16, RGBA = VK_FORMAT_R16G16B16A16_SFLOAT;
+	uint8_t *cb8, *bs, *up; VkBuffer cbuf = buffer(16384, 0x10, (void **)&cb8);
+	VkVideoEncodeH265ProfileInfoKHR hp{VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PROFILE_INFO_KHR, nullptr, STD_VIDEO_H265_PROFILE_IDC_MAIN_10}; VkVideoProfileInfoKHR vp{VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR, &hp, VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR, 2, 4, 4}; VkVideoProfileListInfoKHR vl{VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR, nullptr, 1, &vp};
+	VkVideoCapabilitiesKHR vc{VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR}; CK(vkGetPhysicalDeviceVideoCapabilitiesKHR(pd, &vp, &vc));
+	VkVideoSessionCreateInfoKHR vs{VK_STRUCTURE_TYPE_VIDEO_SESSION_CREATE_INFO_KHR}; vs.pVideoProfile = &vp; vs.pictureFormat = vs.referencePictureFormat = P010; vs.maxCodedExtent = {3200, 4352}; VkVideoSessionKHR sess; CK(vkCreateVideoSessionKHR(dev, &vs, nullptr, &sess));
+	VkImageView dpb[2]; for (auto &v : dpb) v = view(image(3200, 4352, P010, VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR, 0, &vl), P010, 1, 0);
+	VkBuffer bsb = buffer(12582912, VK_BUFFER_USAGE_VIDEO_ENCODE_DST_BIT_KHR, (void **)&bs);
+	VkQueryPoolVideoEncodeFeedbackCreateInfoKHR fb{VK_STRUCTURE_TYPE_QUERY_POOL_VIDEO_ENCODE_FEEDBACK_CREATE_INFO_KHR, &vp, 3}; VkQueryPoolCreateInfo qp{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, &fb, 0, VK_QUERY_TYPE_VIDEO_ENCODE_FEEDBACK_KHR, 6}; VkQueryPool qpool; CK(vkCreateQueryPool(dev, &qp, nullptr, &qpool));
+	VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr, 2, 0}; VkCommandPool cpool; CK(vkCreateCommandPool(dev, &pc, nullptr, &cpool)); VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, cpool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 7}; VkCommandBuffer cbs[7]; CK(vkAllocateCommandBuffers(dev, &ca, cbs));
+	VkImage bb[3]; VkImageView bbe[3], bby[3], bbc[3];
+	for (int i = 0; i < 3; i++) { bb[i] = image(W, HH, P010, 0x4008, 0x108, &vl); bbe[i] = view(bb[i], P010, 1, 0x4000); bby[i] = view(bb[i], VK_FORMAT_R16_UNORM, 0x10, 8); bbc[i] = view(bb[i], VK_FORMAT_R16G16_UNORM, 0x20, 8); }
+	VkImage atl = image(W, HH, RGBA, 0xc | 2, 0, nullptr), chr = image(W / 2, HH / 2, VK_FORMAT_R16G16_UNORM, 0xc, 0, nullptr); VkImageView atv = view(atl, RGBA, 1, 0), chv = view(chr, VK_FORMAT_R16G16_UNORM, 1, 0);
+	VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 256}, {VK_DESCRIPTOR_TYPE_SAMPLER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}}; VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 64, 4, ps}; VkDescriptorPool pool; CK(vkCreateDescriptorPool(dev, &dp, nullptr, &pool));
+	VkDescriptorSetLayoutBinding bi[16]; for (uint32_t i = 0; i < 16; i++) bi[i] = {i, i < 4 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i < 8 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : i < 12 ? VK_DESCRIPTOR_TYPE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT}; VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 16, bi}; VkDescriptorSetLayout dsl; CK(vkCreateDescriptorSetLayout(dev, &dl, nullptr, &dsl));
+	std::vector<VkDescriptorSetLayout> ls(64, dsl); VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, pool, 64, ls.data()}; VkDescriptorSet sets[64]; CK(vkAllocateDescriptorSets(dev, &da, sets)); VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &dsl}; VkPipelineLayout lay; CK(vkCreatePipelineLayout(dev, &pl, nullptr, &lay));
+	auto pipe = [&](const char *f, const char *e) { auto v = load(sh + "/" + f); VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, v.size() * 4, v.data()}; VkShaderModule mod; CK(vkCreateShaderModule(dev, &m, nullptr, &mod)); VkComputePipelineCreateInfo c{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, nullptr, 0, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, mod, e}, lay}; VkPipeline p; CK(vkCreateComputePipelines(dev, nullptr, 1, &c, nullptr, &p)); vkDestroyShaderModule(dev, mod, nullptr); return p; };
+	VkPipeline puv = pipe("encode_rgb_to_yuv_cs_uv.spv", "cs_main_uv"), py = pipe("encode_rgb_to_yuv_cs_y.spv", "cs_main_y");
+	VkBuffer upb = buffer(W * HH * 8ull, 1, (void **)&up); { FILE *a = fopen(getenv("ATLAS"), "rb"); if (!a || fread(up, 1, W * HH * 8ull, a) != W * HH * 8ull) { fprintf(stderr, "atlas?\n"); exit(6); } fclose(a); }
+	{ VkCommandBufferBeginInfo b{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; vkBeginCommandBuffer(cbs[6], &b); VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, ~0u, ~0u, atl, {1, 0, 1, 0, 1}}; vkCmdPipelineBarrier(cbs[6], 1, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib); VkBufferImageCopy c{0, 0, 0, {1, 0, 0, 1}, {}, {W, HH, 1}}; vkCmdCopyBufferToImage(cbs[6], upb, atl, VK_IMAGE_LAYOUT_GENERAL, 1, &c); vkEndCommandBuffer(cbs[6]); VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &cbs[6]; CK(vkQueueSubmit(q, 1, &s, VK_NULL_HANDLE)); CK(vkQueueWaitIdle(q)); }
+	VkVideoSessionParametersKHR par = VK_NULL_HANDLE; uint32_t si = 0; int poc = 0;
+	for (int f = 0; f < frames; f++) {
+		const int b = f % 3, slot = f % 3; const bool idr = f == 0 || (resets && f % resets == 0); VkCommandBufferBeginInfo bg{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 1};
+		VkCommandBuffer c = cbs[b]; CK(vkResetCommandBuffer(c, 0)); CK(vkBeginCommandBuffer(c, &bg));
+		VkImageMemoryBarrier2 b2{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, 1, 0, 0x800, 0x400000000ull, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, 0, bb[b], {1, 0, 1, 0, 1}}; VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dep.imageMemoryBarrierCount = 1; dep.pImageMemoryBarriers = &b2; vkCmdPipelineBarrier2(c, &dep);
+		const bool blank = getenv("BLANK") && f == atoi(getenv("BLANK"));   // like the real first picture: handed over without being drawn
+		if (!blank) {
+			VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, 0x40, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, 0, chr, {1, 0, 1, 0, 1}}; vkCmdPipelineBarrier(c, 0x800, 0x800, 0, 0, nullptr, 0, nullptr, 1, &ib);
+			const VkDeviceSize co = 256 * (si % 64); static const uint32_t k_rects[] = {0x440, 0, 0x43f, 0, 0x87f, 0}; (void)k_rects;
+			float *cf = (float *)(cb8 + co); int32_t *ci = (int32_t *)(cb8 + co); memset(cf, 0, 256); cf[4] = (float)W; cf[5] = (float)HH; const int w = W; const int r[4][4] = {{0, w, w - 1, 2 * w - 1}, {0, 0, w - 1, w - 1}, {0, 3 * w, w - 1, 4 * w - 1}, {0, 2 * w, w - 1, 3 * w - 1}}; memcpy(ci + 12, r, sizeof r);
+			VkDescriptorSet s = sets[si++ % 64]; VkDescriptorBufferInfo db{cbuf, co, 256}; VkDescriptorImageInfo di[5] = {{0, atv, VK_IMAGE_LAYOUT_GENERAL}, {0, bby[b], VK_IMAGE_LAYOUT_GENERAL}, {0, bbc[b], VK_IMAGE_LAYOUT_GENERAL}, {0, chv, VK_IMAGE_LAYOUT_GENERAL}, {0, chv, VK_IMAGE_LAYOUT_GENERAL}};
+			VkWriteDescriptorSet wd[6] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s, 2, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &db}}; const uint32_t bn[5] = {4, 12, 13, 14, 5}; for (int i = 0; i < 5; i++) wd[i + 1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s, bn[i], 0, 1, bn[i] >= 12 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &di[i]};
+			for (auto &x : wd) vkUpdateDescriptorSets(dev, 1, &x, 0, nullptr);
+			vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, lay, 0, 1, &s, 0, nullptr); vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, puv); vkCmdDispatch(c, (W / 2 + 7) / 8, (HH / 2 + 7) / 8, 1);
+			ib.srcAccessMask = 0x40; ib.dstAccessMask = 0x20; ib.oldLayout = VK_IMAGE_LAYOUT_GENERAL; vkCmdPipelineBarrier(c, 0x800, 0x800, 0, 0, nullptr, 0, nullptr, 1, &ib); vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, py); vkCmdDispatch(c, (W + 7) / 8, (HH + 7) / 8, 1);
+		}
+		b2 = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, 0x800, 0x400000000ull, 0, 0, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR, 0, 3, bb[b], {1, 0, 1, 0, 1}}; vkCmdPipelineBarrier2(c, &dep); CK(vkEndCommandBuffer(c));
+		VkSubmitInfo su{VK_STRUCTURE_TYPE_SUBMIT_INFO}; su.commandBufferCount = 1; su.pCommandBuffers = &c; CK(vkQueueSubmit(q, 1, &su, VK_NULL_HANDLE));
+		VkCommandBuffer v = cbs[3 + slot]; CK(vkResetCommandBuffer(v, 0)); CK(vkBeginCommandBuffer(v, &bg)); b2 = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, 0, 0, 0x8000000, 0x2000000000ull, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR, 0, 3, bb[b], {1, 0, 1, 0, 1}}; vkCmdPipelineBarrier2(v, &dep);
+		if (idr) {
+			poc = 0; if (par) vkDestroyVideoSessionParametersKHR(dev, par, nullptr);
+			StdVideoH265SequenceParameterSet sps{}; sps.chroma_format_idc = STD_VIDEO_H265_CHROMA_FORMAT_IDC_420; sps.pic_width_in_luma_samples = W; sps.pic_height_in_luma_samples = HH; sps.bit_depth_luma_minus8 = sps.bit_depth_chroma_minus8 = 2; sps.log2_diff_max_min_luma_coding_block_size = 3; StdVideoH265PictureParameterSet pps{}; StdVideoH265VideoParameterSet vps{};
+			VkVideoEncodeH265SessionParametersAddInfoKHR add{VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_SESSION_PARAMETERS_ADD_INFO_KHR, nullptr, 1, &vps, 1, &sps, 1, &pps}; VkVideoEncodeH265SessionParametersCreateInfoKHR hc{VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_SESSION_PARAMETERS_CREATE_INFO_KHR, nullptr, 1, 1, 1, &add}; VkVideoSessionParametersCreateInfoKHR pi{VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_CREATE_INFO_KHR, &hc, 0, nullptr, sess}; CK(vkCreateVideoSessionParametersKHR(dev, &pi, nullptr, &par));
+			if (sps.pic_width_in_luma_samples != W) { fprintf(stderr, "vrlink: its own header was changed\n"); exit(7); }
+		}
+		VkVideoPictureResourceInfoKHR rr[2]; for (int i = 0; i < 2; i++) rr[i] = {VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR, nullptr, {}, {W, HH}, 0, dpb[i]}; const int cur = poc & 1; VkVideoReferenceSlotInfoKHR setup{VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR, nullptr, cur, &rr[cur]}, ref{VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR, nullptr, !cur, &rr[!cur]}, beg[2] = {ref, setup}; beg[1].slotIndex = -1;
+		VkVideoBeginCodingInfoKHR bc{VK_STRUCTURE_TYPE_VIDEO_BEGIN_CODING_INFO_KHR, nullptr, 0, sess, par, idr ? 1u : 2u, idr ? &beg[1] : beg}; vkCmdBeginVideoCodingKHR(v, &bc); vkCmdBeginQuery(v, qpool, slot, 0); VkVideoCodingControlInfoKHR cc{VK_STRUCTURE_TYPE_VIDEO_CODING_CONTROL_INFO_KHR, nullptr, 2}; vkCmdControlVideoCodingKHR(v, &cc);
+		StdVideoEncodeH265PictureInfo pi{}; pi.flags.IrapPicFlag = idr; pi.pic_type = idr ? STD_VIDEO_H265_PICTURE_TYPE_IDR : STD_VIDEO_H265_PICTURE_TYPE_P; pi.PicOrderCntVal = poc; StdVideoEncodeH265SliceSegmentHeader hd[4]{}; VkVideoEncodeH265NaluSliceSegmentInfoKHR ns[4]; for (uint32_t k = 0; k < 4; k++) { hd[k].slice_segment_address = k * (((W + 63) / 64 * ((HH + 63) / 64) + 3) / 4); ns[k] = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_NALU_SLICE_SEGMENT_INFO_KHR, nullptr, 0, &hd[k]}; }
+		VkVideoEncodeH265PictureInfoKHR ph{VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PICTURE_INFO_KHR, nullptr, 4, ns, &pi}; VkVideoEncodeInfoKHR ei{VK_STRUCTURE_TYPE_VIDEO_ENCODE_INFO_KHR, &ph, 0, bsb, slot * 4194304ull, 4194304, {VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR, nullptr, {}, {W, HH}, 0, bbe[b]}, &setup, idr ? 0u : 1u, idr ? nullptr : &ref}; vkCmdEncodeVideoKHR(v, &ei);
+		vkCmdEndQuery(v, qpool, slot); VkVideoEndCodingInfoKHR ec{VK_STRUCTURE_TYPE_VIDEO_END_CODING_INFO_KHR}; vkCmdEndVideoCodingKHR(v, &ec); CK(vkEndCommandBuffer(v)); su.pCommandBuffers = &v; CK(vkQueueSubmit(q, 1, &su, VK_NULL_HANDLE)); CK(vkQueueWaitIdle(q));
+		uint32_t res[3] = {}; CK(vkGetQueryPoolResults(dev, qpool, slot, 1, 12, res, 12, 0x12)); if (f < 40) { FILE *o = fopen((out + "/pic" + std::to_string(f) + ".hevc").c_str(), "wb"); fwrite(bs + slot * 4194304ull + res[0], 1, res[1], o); fclose(o); }
+		vkResetQueryPool(dev, qpool, slot, 1); poc++;
+	}
+	if (par) vkDestroyVideoSessionParametersKHR(dev, par, nullptr);
+	vkDestroyVideoSessionKHR(dev, sess, nullptr); for (auto v : vws) vkDestroyImageView(dev, v, nullptr); for (auto i : ims) vkDestroyImage(dev, i, nullptr); vkDestroyBuffer(dev, cbuf, nullptr); vkDestroyBuffer(dev, bsb, nullptr); vkDestroyBuffer(dev, upb, nullptr); vkDestroyPipeline(dev, puv, nullptr); vkDestroyPipeline(dev, py, nullptr); vkDestroyPipelineLayout(dev, lay, nullptr); vkDestroyDescriptorPool(dev, pool, nullptr); vkDestroyDescriptorSetLayout(dev, dsl, nullptr); vkDestroyCommandPool(dev, cpool, nullptr); vkDestroyQueryPool(dev, qpool, nullptr);
+	for (auto m : mems) vkFreeMemory(dev, m, nullptr);
+	vkDestroyDevice(dev, nullptr); vkDestroyInstance(inst, nullptr);
+}
