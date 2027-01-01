@@ -193,16 +193,32 @@ try {
     Write-Host "Copying to $target..."
     & $scpExe @(Get-SshArgs) $pkg.FullName "${target}:/tmp/$($pkg.Name)"
     if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Is SSH turned on on the Frame, and is the address right? (see the steps on the Headset page)' }
-    $cmd = "set -e; cd /tmp && rm -rf '$dir' && tar -xzf '$($pkg.Name)' && bash '$dir/install.sh' --full-colour$rb; rm -rf '/tmp/$dir' '/tmp/$($pkg.Name)'"
+    # 42: installed, but the Frame isn't restarting (a restart usually drops the connection, which ssh reports as 255)
+    $cmd = "cd /tmp && rm -rf '$dir' && tar -xzf '$($pkg.Name)' && bash '$dir/install.sh' --full-colour$rb; r=`$?; " +
+           "rm -rf '/tmp/$dir' '/tmp/$($pkg.Name)'; [ `$r = 0 ] || exit 1; " +
+           "systemctl list-jobs 2>/dev/null | grep -q reboot.target || exit 42"
     Write-Host 'Installing on the Frame...'
-    & $sshExe @(Get-SshArgs) -t $target $cmd
-    if ($LASTEXITCODE -ne 0 -and -not ($LASTEXITCODE -eq 255 -and -not $NoReboot)) {
-        throw "Install on the Frame failed (ssh exit code $LASTEXITCODE; see the messages above)."
+    # ssh's own messages go to a file (-E): 255 is a restart that dropped the connection, but also a sign-in that failed
+    $sshLog = [IO.Path]::GetTempFileName()
+    & $sshExe @(Get-SshArgs) -E $sshLog -t $target $cmd
+    $code = $LASTEXITCODE
+    $said = "$(Get-Content -Raw -LiteralPath $sshLog -ErrorAction SilentlyContinue)".Trim()
+    Remove-Item -LiteralPath $sshLog -ErrorAction SilentlyContinue
+    if ($said) { Write-Host $said }
+    $waiting = ($code -eq 42)
+    $signedIn = $said -notmatch 'Permission denied|Connection refused|timed out|No route to host|Could not resolve|Host key verification failed'
+    if ($code -ne 0 -and -not $waiting -and -not ($code -eq 255 -and $signedIn -and -not $NoReboot)) {
+        throw "Install on the Frame failed (ssh exit code $code; see the messages above)."
     }
-    $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = $version; $s['removed'] = '0'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = $version; $s['removed'] = '0'; $s['restart'] = $(if ($waiting) { '1' } else { '0' }); $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
     Save-State $s
     Write-Host ''
     Write-Host 'Headset part installed with full colour on.' -ForegroundColor Green
+    if ($waiting) {
+        Write-Host ''
+        Write-Host 'NOT FINISHED YET: restart the Frame. Until then full colour looks wrong.' -ForegroundColor Yellow
+        Write-Host ''
+    }
     Write-Host 'After the Frame has rebooted, start SteamVR and connect with Steam Link as usual.'
     Finish 0
 } catch {

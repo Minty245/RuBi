@@ -90,17 +90,61 @@ std::string app_version()
     return v.empty() ? "(dev)" : v;
 }
 
-bool steamvr_running()
+DWORD g_vrserver = 0;   // its process ID, from the last steamvr_uptime()
+
+// seconds vrserver.exe has been running, 0 = running but not known how long, -1 = not running
+double steamvr_uptime()
 {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return true;
+    if (snap == INVALID_HANDLE_VALUE) return 0;
     PROCESSENTRY32W pe = {};
     pe.dwSize = sizeof(pe);
     bool found = false;
     for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe))
-        found = _wcsicmp(pe.szExeFile, L"vrserver.exe") == 0;
+        if ((found = _wcsicmp(pe.szExeFile, L"vrserver.exe") == 0)) break;   // pe stays on it
     CloseHandle(snap);
-    return found;
+    g_vrserver = found ? pe.th32ProcessID : 0;
+    if (!found) return -1;
+    double up = 0;
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
+        FILETIME c, e, k, u, now;
+        if (GetProcessTimes(p, &c, &e, &k, &u)) {
+            GetSystemTimeAsFileTime(&now);
+            auto v = [](const FILETIME &f) { return (double)((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime) / 1e7; };
+            up = std::max(0.0, v(now) - v(c));
+        }
+        CloseHandle(p);
+    }
+    return up;
+}
+
+// Does vrserver.exe have driver_rubi.dll loaded? 1 yes, 0 no, -1 can't tell. Not from rubi.log's file time: the driver keeps
+// the file open, and Windows may show an old time for it. A yes is final for that process; a no is asked again every 10 s.
+int driver_loaded()
+{
+    static DWORD pid = 0;
+    static int answer = -1;
+    static ULONGLONG asked = 0;
+    if (!g_vrserver) return -1;
+    const ULONGLONG now = GetTickCount64();
+    if (pid == g_vrserver && (answer == 1 || now - asked < 10000)) return answer;
+    pid = g_vrserver;
+    asked = now;
+    answer = -1;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    if (snap == INVALID_HANDLE_VALUE) return answer;
+    MODULEENTRY32W me = {};
+    me.dwSize = sizeof(me);
+    int seen = 0;
+    bool ok = false;
+    for (BOOL more = Module32FirstW(snap, &me); more; more = Module32NextW(snap, &me)) {
+        ++seen;
+        if ((ok = _wcsicmp(me.szModule, L"driver_rubi.dll") == 0)) break;
+    }
+    CloseHandle(snap);
+    if (ok) answer = 1;
+    else if (seen > 5) answer = 0;     // a real list, without it
+    return answer;
 }
 
 // Opens the headset installer in its own console window: it asks for the Frame's address, and ssh asks for the
@@ -290,7 +334,13 @@ int run_desktop(HINSTANCE inst, const std::string &show)
     rubi::PlatformHooks hooks;
     hooks.open_path = open_path;
     hooks.run_headset = run_headset;
-    hooks.steamvr_running = steamvr_running;
+    hooks.steamvr_uptime = steamvr_uptime;
+    hooks.driver_loaded = driver_loaded;
+    hooks.attention = [hwnd = d.hwnd] {
+        if (GetForegroundWindow() == hwnd) return;
+        FLASHWINFO f = {sizeof(f), hwnd, FLASHW_TRAY, 3, 0};
+        FlashWindowEx(&f);
+    };
     {   // on its own thread, so the window opens at once; the answer shows up when it's there
         auto av1 = std::make_shared<std::atomic<int>>((int)rubi::Av1::Unknown);
         std::thread([av1] { *av1 = (int)rubi::av1_support(); }).detach();

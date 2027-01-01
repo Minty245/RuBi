@@ -14,7 +14,10 @@ namespace rubi {
 struct PlatformHooks {
     std::function<void(const std::string &)> open_path;        // open a file or folder in Explorer
     std::function<void(const std::string &)> run_headset;      // "install" / "uninstall": opens the headset installer
-    std::function<bool()> steamvr_running;                    // vrserver.exe is running (nullptr: assume yes)
+    std::function<double()> steamvr_uptime;                   // seconds vrserver.exe has been running; 0 = running, not known how
+                                                                // long; below 0 = not running (nullptr: assume it is)
+    std::function<int()> driver_loaded;                       // SteamVR has RuBi's driver loaded: 1 yes, 0 no, -1 not known
+    std::function<void()> attention;                            // a new problem came up: flash the window if it's in the background
     std::function<Av1()> av1;                                  // what this PC's card can do; called often, so keep it cheap
     std::string install_dir;                                    // where the app is installed (frame\ sits next to app\)
     std::string version;

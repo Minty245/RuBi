@@ -56,15 +56,26 @@ struct Status {
     std::string av1_problem;         // why it isn't although AV1 was chosen
     bool options_known = false;      // what this stream started with, for the settings that wait for the next one
     int o_av1 = 0, o_preset = 0, o_two_pass = 0, o_aq = 0, o_aq_strength = 0;
-    std::string notice;              // the last warning-type line, if any
+    // 1.1.2: what went wrong, by name (kAlerts in ui.cpp says it in words) -> the log line behind it
+    std::map<std::string, std::string> problems;
+    double multiplier = 1;           // the one in force, and how the link copes with it (pc/driver/link_health.h)
+    int link_dips = 0, link_restarts = 0;   // 10 s stretches with a lowered target, and encoder restarts, at this multiplier
+    bool link_struggling = false;    // too many of them close together
 };
 Status read_status(const std::filesystem::path &dir);
+Status parse_log(const std::string &text);
+
+// The colour mode a stream of this size gets when `mode` is chosen (the same rules as mode_for in the driver); -1 = 4:2:0.
+int mode_at(int mode, int w, int h);
+// The widest stream a colour mode works with.
+int mode_max_width(int mode);
 
 // headset.txt, written by Install-Frame.ps1 after it installs or removes the headset part.
 struct HeadsetState {
     std::string version;   // headset package version installed from this PC ("" = none / not known)
     std::string when;      // date and time of that install or removal
     bool removed = false;
+    bool needs_restart = false;   // installed, but the Frame wasn't restarted at the end
 };
 HeadsetState read_headset_state(const std::filesystem::path &dir);
 

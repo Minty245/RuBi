@@ -98,10 +98,25 @@
 		.actions { margin-bottom: 14dp; }
 		.btn.primary { background-color: #4fe0c8; color: #0b0b0f; border-color: #4fe0c8; }
 		.btn.primary:hover { background-color: #6be8d3; }
-		.warn { border-radius: 12dp; padding: 14dp 16dp; margin-bottom: 14dp; font-size: 13dp; line-height: 19dp; color: #ffb3d4;
-		        background-color: #ff7eb614; border-width: 1dp; border-color: #ff7eb659; }
-		.note { border-radius: 12dp; padding: 12dp 16dp; margin-bottom: 14dp; font-size: 12dp; line-height: 17dp; color: #a3a3b2;
-		        background-color: #111117; border-width: 1dp; border-color: #262632; }
+		/* problems: red = not working or not the chosen picture, amber = works, but not fully */
+		.alert { display: flex; flex-direction: row; align-items: center; border-radius: 12dp; padding: 14dp 16dp; margin-bottom: 14dp; border-width: 1dp; }
+		.alert .ic { width: 28dp; height: 28dp; flex: 0 0 28dp; line-height: 27dp; border-radius: 15dp; text-align: center; font-size: 18dp; font-weight: 600; margin-right: 14dp; }
+		.alert .tx { flex: 1 1 0; }
+		.alert .ti { font-size: 14dp; line-height: 20dp; font-weight: 600; }
+		.alert .de { font-size: 13dp; line-height: 19dp; margin-top: 2dp; color: #e4e4ea; }
+		.alert .btn { flex: 0 0 auto; margin: 0 0 0 16dp; }
+		.alert.bad { background-color: #3a1016; border-color: #ff5563; }
+		.alert.bad .ic { background-color: #ff5563; color: #ffffff; }
+		.alert.bad .ti { color: #ff8b95; }
+		.alert.mild { background-color: #2a2113; border-color: #f2c46d8c; }
+		.alert.mild .ic { background-color: #f2c46d; color: #201808; }
+		.alert.mild .ti { color: #f2c46d; }
+		#live.bad { border-color: #ff5563; }
+		#live.bad .dot { background-color: #ff5563; }
+		#live.bad .s { color: #ff8b95; }
+		.crow .why.bad { color: #ff8b95; font-weight: 500; }
+		.seg.bad, .seg.bad:hover { background-color: #ff5563; color: #ffffff; }
+		.seg.bad .recdot { background-color: #ffffff; }
 		ol { display: block; margin: 0 0 10dp 0; }
 		li { display: block; font-size: 13dp; color: #a3a3b2; line-height: 20dp; margin-bottom: 6dp; }
 	</style>
@@ -117,7 +132,7 @@
 			<span class="dot"></span><span>{{n.label}}</span>
 		</div>
 		<div class="grow"/>
-		<div id="live" data-class-on="streaming">
+		<div id="live" data-class-on="streaming" data-class-bad="has_bad">
 			<div class="t row"><span class="dot"></span><span>{{footer_title}}</span></div>
 			<div class="s">{{footer_sub}}</div>
 		</div>
@@ -135,7 +150,12 @@
 
 		<div id="content" data-event-scroll="tipclose()">
 			<div class="error" data-if="error != ''" style="margin-bottom: 12dp;">{{error}}</div>
-			<div class="warn" data-if="warning != ''">{{warning}}</div>
+			<div class="alert" data-for="a : alerts" data-class-bad="a.level == 'bad'" data-class-mild="a.level == 'mild'">
+				<div class="ic">!</div>
+				<div class="tx"><div class="ti">{{a.title}}</div><div class="de">{{a.text}}</div></div>
+				<div class="btn" data-if="a.button != ''" data-event-click="action(a.action)">{{a.button}}</div>
+				<div class="btn" data-if="a.button2 != ''" data-event-click="action('dismiss:' + a.id)">{{a.button2}}</div>
+			</div>
 
 			<!-- Stream -->
 			<div data-if="section == 'picture'">
@@ -145,7 +165,6 @@
 						<div class="v mono"><span>{{s.value}}</span><span class="u">{{s.unit}}</span></div>
 					</div>
 				</div>
-				<div class="note" data-if="notice != ''">{{notice}}</div>
 			</div>
 
 			<!-- Headset -->
@@ -215,11 +234,11 @@
 					<div class="q" data-event-mouseover="tiphover(r.key)" data-event-mouseout="tipleave()" data-event-mousedown="tippin(r.key)">?</div>
 					<div class="cost" data-if="r.tag != ''" data-class-none="r.tagc == 'none'" data-class-low="r.tagc == 'low'"
 					     data-class-mild="r.tagc == 'mild'" data-class-high="r.tagc == 'high'">{{r.tag}}</div>
-					<div class="why" data-if="r.why != ''">{{r.why}}</div>
+					<div class="why" data-if="r.why != ''" data-class-bad="r.bad">{{r.why}}</div>
 					<div class="grow"/>
 					<div class="undo" data-if="r.changed" data-event-click="rowreset(r.key)">↺</div>
 					<div class="segs" data-if="r.seg">
-						<div class="seg" data-for="o : r.opts" data-class-on="o.on" data-class-off="o.off" data-class-rec="o.rec" data-event-click="pick(r.key, o.id)">
+						<div class="seg" data-for="o : r.opts" data-class-on="o.on" data-class-off="o.off" data-class-rec="o.rec" data-class-bad="o.bad" data-event-click="pick(r.key, o.id)">
 							<span>{{o.label}}</span><span class="recdot" data-if="o.rec"/>
 						</div>
 					</div>

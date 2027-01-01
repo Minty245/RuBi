@@ -233,6 +233,11 @@ To switch full colour off without uninstalling, choose **Off** in the app, or cr
   own `ssh` command (`steamos@` in front is fine). Since 1.0.0 the installer signs in the same way as `ssh` in a normal
   PowerShell window (your own keys, agent and `~/.ssh/config`) until its own key is set up. If plain `ssh` works but
   the installer still doesn't, run it from that same window: `.\Install-Frame.ps1 -Frame <what you type after ssh>`.
+- **A red or amber box in the app:** red means RuBi isn't working, or the stream isn't getting the colour mode you chose;
+  amber means it works, but not fully. The box says what to do.
+- **Stutter:** look in `rubi.log` for "Steam Link restarted the encoder (#... while streaming)", and for a low first number in
+  "Steam Link's target 180-232 Mbps" (every 10 s). Both usually mean the connection can't carry the bitrate: lower the
+  bitrate multiplier first.
 - **Scrambled or striped picture:** the headset part is missing, too old (`444f` needs 1.2.0), or full colour is not
   enabled on the headset, or the Frame wasn't rebooted after installing. Choose Off in the app, then install the
   headset part from the Headset page.
