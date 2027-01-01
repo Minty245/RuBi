@@ -935,7 +935,7 @@ static bool mark_failed(uint32_t w, uint32_t h)   // true the first time
 	return true;
 }
 // 1.0.2: safety net for a packed size the headset can't decode. Steam Link then never gets a picture and restarts the
-// stream (an encoder reset) several times a second; a healthy stream restarts only now and then. 10 restarts within 3 s
+// stream (an encoder reset) several times a second; a healthy stream restarts only now and then. 10 restarts within 4 s
 // while packed: that size goes back to stock 4:2:0 until the encoder is destroyed, with a notice in the app.
 static struct { uint32_t w = 0, h = 0; double t[10] = {}; unsigned n = 0; uint32_t fw = 0, fh = 0; } g_rloop;
 static double g_rloop_s = 0;
@@ -943,8 +943,10 @@ static bool reset_loop(uint32_t w, uint32_t h)
 {
 	if (g_rloop.w != w || g_rloop.h != h) { g_rloop.w = w; g_rloop.h = h; g_rloop.n = 0; }
 	const double now = now_ms();
+	// 1.1.2: a headset that is still connecting gets restarts at nearly every picture for a moment: those count as one
+	if (g_rloop.n && now - g_rloop.t[(g_rloop.n - 1) % 10] < 100.0) return false;
 	g_rloop.t[g_rloop.n++ % 10] = now;
-	if (g_rloop.n < 10 || now - g_rloop.t[g_rloop.n % 10] > 3000.0) return false;
+	if (g_rloop.n < 10 || now - g_rloop.t[g_rloop.n % 10] > 4000.0) return false;
 	g_rloop_s = (now - g_rloop.t[g_rloop.n % 10]) / 1000.0;
 	g_rloop.n = 0;
 	return true;
