@@ -121,6 +121,8 @@ const std::pair<const char *, const char *> kText[] = {
     {"status.no_driver", "Driver not started yet"},
     {"status.streaming.note", "Settings apply within a second."},
     {"status.streaming.note_mode", "{mode}. Settings apply within a second."},
+    {"alert.last_stream", "Last stream: {title}"},
+    {"headset.seen", "The headset part is on the Frame and working."},
     {"stream.is", "your stream is {width}"},
     {"stream.was", "your last stream was {width}"},
     {"status.problem.note", "Problem: {problem}"},
@@ -344,7 +346,7 @@ const AlertDef kAlerts[] = {
      "Steam Link is sending a different codec, so you're getting its normal 4:2:0. Set Steam Link to HEVC, then restart the stream.", "", ""},
     {"headset_decode", "bad", "colour", "The headset couldn't show {chosen}",
      "You're getting Steam Link's normal 4:2:0 instead. Lower the encoded video size in Steam Link's settings, or pick another "
-     "colour mode. If it keeps happening, send the log.", "Open the log", "log"},
+     "colour mode. To try again, set Colour to Off and back. If it keeps happening, send the log.", "Open the log", "log"},
     {"encoder_refused", "bad", "colour", "Your graphics card refused {chosen}",
      "You're getting Steam Link's normal 4:2:0 instead. Lower the encoded video size in Steam Link's settings, or pick another "
      "colour mode.", "Open the log", "log"},
@@ -357,7 +359,7 @@ const AlertDef kAlerts[] = {
     {"headset_restart", "bad", "headset", "Restart the Frame to finish installing the headset part",
      "Full colour won't look right until you do.", "", "", "I've restarted it"},
     {"headset_removed", "bad", "headset", "The headset part was removed from the Frame",
-     "Without it the picture has wrong colours. Install it again, or set Colour to Off.", "Go to the Headset page", "headset"},
+     "Without it the picture has wrong colours. Install it again, or set Colour to Off.", "Go to the Headset page", "headset", "It's installed"},
     {"headset_missing", "mild", "headset", "Have you installed the headset part?",
      "Without it the picture has wrong colours. It hasn't been installed from this PC yet.", "Go to the Headset page", "headset", "It's installed"},
     {"headset_old", "mild", "headset", "The headset part needs an update",
@@ -430,6 +432,7 @@ struct App::Impl {
     double shown_mode = -99;
     std::string colour_live;           // what the stream gets instead of the chosen colour mode ("" = it's fine)
     std::set<std::string> seen_bad, dismissed;
+    std::string headset_seen;
     Rml::ElementDocument *doc = nullptr;
     Rml::DataModelHandle model;
     Status started;                    // the newest log state that says what the stream started with
@@ -711,7 +714,8 @@ struct App::Impl {
         }
 
         // the headset part, as far as this PC knows; the Headset page says the same in its own words
-        if (headset.removed) found["headset_removed"];
+        if (headset_proven()) {}
+        else if (headset.removed) found["headset_removed"];
         else if (headset.version.empty()) found["headset_missing"];
         else if (headset.needs_restart) found["headset_restart"];
         else if (!bundled.empty() && headset.version != bundled) found["headset_old"];
@@ -723,11 +727,18 @@ struct App::Impl {
 
         auto times = [](int n) { return fmt("%.0f", n) + "\xC3\x97"; };
         std::string reason = status.av1_problem;
+        // what went wrong in a stream that has ended is good to know, but nothing is wrong right now
+        auto over = [&](const AlertDef &a) {
+            static const std::set<std::string> in_stream = {"stream_lost", "needs_10bit", "needs_hevc", "headset_decode", "encoder_refused",
+                                                            "colour_failed", "av1_off", "too_wide", "odd_size"};
+            return !streaming && in_stream.count(a.id) > 0;
+        };
+        auto level = [&](const AlertDef &a) { return over(a) ? std::string("mild") : std::string(a.level); };
         std::vector<Alert> out;
         for (int pass = 0; pass < 2; ++pass)           // red ones first
             for (const AlertDef &a : kAlerts) {
                 auto it = found.find(a.id);
-                if (it == found.end() || !strcmp(a.level, "bad") != !pass || !needed(a.needs)) continue;
+                if (it == found.end() || (level(a) == "bad") != !pass || !needed(a.needs)) continue;
                 const std::string k = std::string("alert.") + a.id;
                 auto words = [&](const std::string &t) {
                     return fill(t, {{"chosen", mode_name(chosen)}, {"live", colour_live}, {"max", fmt("%.0f", max_w)},
@@ -738,7 +749,9 @@ struct App::Impl {
                                     {"bundled", bundled}, {"multiplier", format_value(Fmt::Mul, settings.get("multiplier"))},
                                     {"dips", times(status.link_dips)}, {"restarts", times(status.link_restarts)}, {"line", it->second}});
                 };
-                out.push_back({a.id, a.level, words(T(k + ".title", a.title)), words(T(k + ".text", a.text)),
+                std::string title = words(T(k + ".title", a.title));
+                if (over(a) && strcmp(a.id, "too_wide") && strcmp(a.id, "odd_size")) title = fill(TK("alert.last_stream"), {{"title", title}});
+                out.push_back({a.id, level(a), title, words(T(k + ".text", a.text)),
                                *a.button ? words(T(k + ".button", a.button)) : std::string(), a.action,
                                *a.button2 ? T(k + ".button2", a.button2) : std::string()});
             }
@@ -755,11 +768,26 @@ struct App::Impl {
         seen_bad = now;
         if (fresh && doc && hooks.attention) hooks.attention();
     }
+    // AV1 that keeps running proves the headset part is there, whatever the last install or removal from this PC wrote; a
+    // headset that shows no AV1 picture ends that. Remembered for this entry in headset.txt only.
+    bool headset_proven() const { return (headset.removed || headset.version.empty()) && headset_seen == "@" + headset.when; }
+    void note_headset()
+    {
+        std::string now = headset_seen;
+        if (status.problems.count("av1_off") && status.av1_problem.find("headset") != std::string::npos) now.clear();
+        else if (status.live && status.headset_works && (headset.removed || headset.version.empty())) now = "@" + headset.when;
+        if (now != headset_seen) { headset_seen = now; save_app_state(); }
+    }
     void dismiss(const std::string &id)
     {
         dismissed.insert(dismiss_key(id));
+        save_app_state();
+    }
+    void save_app_state()
+    {
         std::ofstream f(dir / "app.txt", std::ios::binary | std::ios::trunc);
         for (auto &k : dismissed) f << "dismissed=" << k << "\n";
+        if (!headset_seen.empty()) f << "headset_seen=" << headset_seen << "\n";
     }
     void read_dismissed()
     {
@@ -767,6 +795,7 @@ struct App::Impl {
         for (std::string l; std::getline(f, l);) {
             while (!l.empty() && l.back() == '\r') l.pop_back();
             if (l.rfind("dismissed=", 0) == 0) dismissed.insert(l.substr(10));
+            if (l.rfind("headset_seen=", 0) == 0) headset_seen = l.substr(13);
         }
     }
 
@@ -847,7 +876,9 @@ struct App::Impl {
 
         // headset part
         can_install = !bundled.empty();
-        if (headset.removed)
+        if (headset_proven())
+            headset_line = TK("headset.seen");
+        else if (headset.removed)
             headset_line = fill(TK("headset.removed"), {{"when", headset.when}});
         else if (!headset.version.empty())
             headset_line = fill(TK("headset.installed"),
@@ -1221,6 +1252,9 @@ bool App::tick()
         d->status = s;
         d->vr_up = vr;
         if (!vr || d->not_loaded) d->status.live = false;
+        const std::string seen = d->headset_seen;
+        d->note_headset();
+        changed |= seen != d->headset_seen;
         if (changed || d->find_alerts() != d->alerts) d->rebuild();
     }
     bool v = d->visible_change;

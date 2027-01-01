@@ -60,6 +60,7 @@ struct Status {
     std::map<std::string, std::string> problems;
     double multiplier = 1;           // the one in force, and how the link copes with it (pc/driver/link_health.h)
     int link_dips = 0, link_restarts = 0;   // 10 s stretches with a lowered target, and encoder restarts, at this multiplier
+    bool headset_works = false;      // AV1 has been running for 30 s without a restart: it can't without the headset part
     bool link_struggling = false;    // too many of them close together
 };
 Status read_status(const std::filesystem::path &dir);

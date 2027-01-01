@@ -16,6 +16,14 @@ static std::string ids(const Status &s) { std::string o; for (auto &p : s.proble
 static std::string win(int lo, int hi, int n) { char b[200]; snprintf(b, sizeof b, "[RuBi] HEVC: VBR, 90 fps, 300.0 Mbps (asked for 348.0), encode 8.00 ms avg 9.00 max, average QP 24.0, Steam Link's target %d-%d Mbps, %d restarts", lo, hi, n); return L(b); }
 int main(int argc, char **argv)
 {
+	{   // AV1 that keeps running proves the headset part is there; restarts, HEVC or a new start of SteamVR don't
+		auto av1 = [](int n) { std::string w = win(200, 200, n); return w.replace(w.find("HEVC"), 4, "AV1"); };
+		CHECK(!parse_log(up + stream + works + av1(0) + av1(0)).headset_works);
+		CHECK(parse_log(up + stream + works + av1(0) + av1(0) + av1(0)).headset_works);
+		CHECK(!parse_log(up + stream + works + av1(0) + av1(0) + av1(3)).headset_works);
+		CHECK(!parse_log(up + stream + works + win(200, 200, 0) + win(200, 200, 0) + win(200, 200, 0)).headset_works);
+		CHECK(!parse_log(up + stream + works + av1(0) + av1(0) + av1(0) + up).headset_works);
+	}
 	struct { const char *line, *id; char until; } c[] = {
 		{"[RuBi] Steam Link Pyrowave is loaded in SteamVR: staying out (disable one of the two)", "pyrowave", 'd'},
 		{"[RuBi] Steam Link Pyrowave is loaded in SteamVR: not hooking (disable one of the two)", "pyrowave", 'd'},

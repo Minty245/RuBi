@@ -48,7 +48,8 @@ function Save-State($s) {
 $keyDir = Join-Path $data 'ssh'
 $key = Join-Path $keyDir 'id_ed25519'
 $keyName = "rubi@$($env:COMPUTERNAME -replace '[^A-Za-z0-9_.-]', '')"
-$base = @('-o', 'StrictHostKeyChecking=accept-new')
+# ServerAlive: a Frame that restarts can leave the Wi-Fi without closing the connection, and ssh would wait for it for minutes
+$base = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3')
 # Windows' own OpenSSH first: other copies on PATH (Git, MSYS2, Cygwin) read "C:\..." as a host name and keep their
 # own keys and known hosts.
 function Find-Tool($name) {
@@ -193,28 +194,31 @@ try {
     Write-Host "Copying to $target..."
     & $scpExe @(Get-SshArgs) $pkg.FullName "${target}:/tmp/$($pkg.Name)"
     if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Is SSH turned on on the Frame, and is the address right? (see the steps on the Headset page)' }
-    # 42: installed, but the Frame isn't restarting (a restart usually drops the connection, which ssh reports as 255)
-    $cmd = "cd /tmp && rm -rf '$dir' && tar -xzf '$($pkg.Name)' && bash '$dir/install.sh' --full-colour$rb; r=`$?; " +
-           "rm -rf '/tmp/$dir' '/tmp/$($pkg.Name)'; [ `$r = 0 ] || exit 1; " +
-           "systemctl list-jobs 2>/dev/null | grep -q reboot.target || exit 42"
+    # Asked here, not by install.sh, and the restart is a session of its own, as for the removal: it drops the connection, and
+    # ssh reports that exactly like a Frame it couldn't reach or sign in to (255). So the install has to succeed by itself.
+    $restart = if ($Reboot) { $true } elseif ($NoReboot) { $false }
+               else { "$(Read-Host 'Restart the Frame afterwards to finish? [Y/n]')".Trim() -notmatch '^[nN]' }
+    $cmd = "set -o pipefail; cd /tmp && rm -rf '$dir' && tar -xzf '$($pkg.Name)' && bash '$dir/install.sh' --full-colour --no-reboot | grep -v '^Not rebooting'; r=`$?; " +
+           "rm -rf '/tmp/$dir' '/tmp/$($pkg.Name)'; exit `$r"
     Write-Host 'Installing on the Frame...'
-    # ssh's own messages go to a file (-E): 255 is a restart that dropped the connection, but also a sign-in that failed
-    $sshLog = [IO.Path]::GetTempFileName()
-    & $sshExe @(Get-SshArgs) -E $sshLog -t $target $cmd
-    $code = $LASTEXITCODE
-    $said = "$(Get-Content -Raw -LiteralPath $sshLog -ErrorAction SilentlyContinue)".Trim()
-    Remove-Item -LiteralPath $sshLog -ErrorAction SilentlyContinue
-    if ($said) { Write-Host $said }
-    $waiting = ($code -eq 42)
-    $signedIn = $said -notmatch 'Permission denied|Connection refused|timed out|No route to host|Could not resolve|Host key verification failed'
-    if ($code -ne 0 -and -not $waiting -and -not ($code -eq 255 -and $signedIn -and -not $NoReboot)) {
-        throw "Install on the Frame failed (ssh exit code $code; see the messages above)."
-    }
-    $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = $version; $s['removed'] = '0'; $s['restart'] = $(if ($waiting) { '1' } else { '0' }); $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    & $sshExe @(Get-SshArgs) -t $target $cmd
+    if ($LASTEXITCODE -ne 0) { throw "Install on the Frame failed (ssh exit code $LASTEXITCODE; see the messages above)." }
+    $s['frame'] = $(if ($User -eq 'steamos') { $Frame } else { $target }); $s['version'] = $version; $s['removed'] = '0'; $s['restart'] = '1'; $s['when'] = (Get-Date -Format 'yyyy-MM-dd HH:mm')
     Save-State $s
     Write-Host ''
     Write-Host 'Headset part installed with full colour on.' -ForegroundColor Green
-    if ($waiting) {
+    if ($restart) {
+        Write-Host 'Restarting the Frame (this can take up to 15 seconds to finish here). If it does not restart by itself, please restart it by hand.'
+        $sshLog = [IO.Path]::GetTempFileName()
+        & $sshExe @(Get-SshArgs) -E $sshLog -t $target 'systemctl reboot 2>/dev/null || sudo systemctl reboot'
+        $code = $LASTEXITCODE
+        $said = "$(Get-Content -Raw -LiteralPath $sshLog -ErrorAction SilentlyContinue)"
+        Remove-Item -LiteralPath $sshLog -ErrorAction SilentlyContinue
+        # 255 with one of these: it never got in. Any other 255 is the restart dropping the connection.
+        $noEntry = $said -match 'Permission denied|ssh: connect to host|Could not resolve|Host key verification failed'
+        if ($code -eq 0 -or ($code -eq 255 -and -not $noEntry)) { $s['restart'] = '0'; Save-State $s }
+    }
+    if ($s['restart'] -eq '1') {
         Write-Host ''
         Write-Host 'NOT FINISHED YET: restart the Frame. Until then full colour looks wrong.' -ForegroundColor Yellow
         Write-Host ''
