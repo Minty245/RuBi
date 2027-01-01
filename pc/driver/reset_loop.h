@@ -1,7 +1,7 @@
 // RuBi: can the headset show this picture size? One that can't decode the pictures makes Steam Link restart the stream a few
-// times a second, for good: 10 restarts within 4 s send the size back to Steam Link's own 4:2:0. Everything else that restarts
-// a stream must not: a headset that is still connecting (a dozen within a moment: they count as one), and, 1.1.2, a struggling
-// connection or PC. Once a size has streamed for 10 s without a restart the headset can show it, whatever comes later.
+// times a second, for good: 8 s of that send the size back to Steam Link's own 4:2:0. Everything else that restarts a stream must
+// not: a headset that is still getting ready (1 to 3 s at the start of an AV1 stream, 1.1.2), and a struggling connection or PC.
+// Once a size has streamed for 10 s without a restart the headset can show it, whatever comes later.
 // No Windows, NVENC or Vulkan in here: tested on its own (pc/test).
 // SPDX-License-Identifier: MIT
 #pragma once
@@ -15,22 +15,25 @@ struct ResetLoop {
 		if (++pictures >= 100 && now - since >= 10000) works = true;
 	}
 	// every restart of the stream. true: this size has to go back to 4:2:0.
-	bool restart(double now)
+	bool restart(double now, double patience = 8000)
 	{
 		since = now;
 		pictures = 0;
-		if (works || (n && now - t[(n - 1) % 10] < 100)) return false;
-		t[n++ % 10] = now;
-		if (n < 10 || now - t[n % 10] > 4000) return false;
-		seconds = (now - t[n % 10]) / 1000;
-		n = 0;
+		if (works) return false;
+		if (!count || now - last > 1500) { first = now; count = 0; }      // restarts that stop for a moment aren't a loop
+		last = now;
+		if (++count < 10 || now - first < patience) return false;
+		seconds = (now - first) / 1000;
+		times = count;
+		count = 0;
 		return true;
 	}
 	uint32_t w = 0, h = 0;
 	int mode = -2;
 	bool works = false;
-	double seconds = 0;          // how long the 10 took
+	double seconds = 0;          // how long the loop went on, and how many restarts
+	unsigned times = 0;
 private:
-	double t[10] = {}, since = 0;
-	unsigned n = 0, pictures = 0;
+	double since = 0, first = 0, last = 0;
+	unsigned count = 0, pictures = 0;
 };

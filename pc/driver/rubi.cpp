@@ -951,8 +951,8 @@ static void reset_loop_check(uint32_t w, uint32_t h, int mode)
 {
 	if (!g_rloop.restart(now_ms()) || !mark_failed(w, h)) return;
 	g_rloop.fw = w; g_rloop.fh = h;
-	rubi_log("[RuBi] %ux%u: Steam Link restarted the stream 10 times in %.1f s while packed (%s): the headset can't "
-	         "decode this picture size", w, h, g_rloop.seconds, mode_name(mode));
+	rubi_log("[RuBi] %ux%u: Steam Link restarted the stream %u times in %.1f s while packed (%s): the headset can't "
+	         "decode this picture size", w, h, g_rloop.times, g_rloop.seconds, mode_name(mode));
 }
 // 0.1.2: vrlink's own reconfigure for the current size (deep copy), to go back to its picture if a packed encode fails
 static NV_ENC_RECONFIGURE_PARAMS g_vr_reconf;
@@ -1324,7 +1324,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 			const uint32_t w = p->reInitEncodeParams.encodeWidth, h = p->reInitEncodeParams.encodeHeight;
 			if (g_av1.mode >= 0) reset_loop_check(w, h, g_av1.mode);
 			// no picture even with plain AV1, right from the start: a headset without RuBi's AV1 part
-			else if (g_av1.frames < 3000 && g_rloop.restart(now_ms())) {
+			else if (g_av1.frames < 3000 && g_rloop.restart(now_ms(), 4000)) {
 				av1_stop("the headset shows no AV1 picture (is the headset part up to date?)");
 				av1::close(true);
 				return NV_ENC_SUCCESS;

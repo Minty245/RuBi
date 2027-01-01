@@ -361,7 +361,7 @@ Status parse_log(const std::string &txt)
     std::map<std::string, bool> pacing;
     std::map<std::string, char> until;
     std::deque<int> recent;      // the last two minutes, one number per 10 s: 1 = lowered target, 2 = each restart
-    int restarts_seen = -1;
+    int restarts_seen = -1, av1_good = 0;
     bool skip_window = true;
     auto clear = [&](const char *which) {
         for (auto it = until.begin(); it != until.end();)
@@ -403,6 +403,8 @@ Status parse_log(const std::string &txt)
             s.av1_problem.clear();
             clear("cs");
             restarts_seen = -1;
+            av1_good = 0;
+            s.headset_works = false;
             skip_window = true;
         } else if (strstr(l, "[RuBi] this stream will be AV1")) {
             s.av1_problem.clear();
@@ -442,6 +444,8 @@ Status parse_log(const std::string &txt)
             if (sscanf(m, ", Steam Link's target %lf-%lf Mbps, %d restarts", &lo, &hi, &n) == 3) {
                 const int more = restarts_seen < 0 ? n : std::max(0, n - restarts_seen);
                 restarts_seen = n;
+                av1_good = strstr(l, "[RuBi] AV1: ") && !more ? av1_good + 1 : 0;
+                s.headset_works = av1_good >= 3;
                 if (!skip_window) {     // the first one after a change is a mix of before and after
                     const bool dip = lo < 0.9 * hi;
                     s.link_dips += dip;

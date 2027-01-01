@@ -12,11 +12,15 @@ struct Run {
 };
 int main()
 {
-	{ Run r; r.play(20); const double ms = r.restarts(1000, 220); CHECK(ms > 1500 && ms < 2500); }             // can't be decoded, from the start
+	{ Run r; r.play(20); const double ms = r.restarts(1000, 220); CHECK(ms > 7900 && ms < 9000); }             // can't be decoded, from the start
 	{ Run r; r.fps = 25; r.play(20); CHECK(r.restarts(1000, 220) > 0); }
 	{ Run r; r.play(20); CHECK(r.restarts(1000, 130) > 0); }
 	{ Run r; r.play(3000); CHECK(r.restarts(1000, 220) > 0); }                                                 // a few good seconds prove nothing
 	{ Run r; r.play(20); CHECK(r.restarts(80, 8.3) < 0); r.play(60000); CHECK(r.l.works); }                    // still connecting
+	// Mia's log: the headset needs 1 to 4 s before it shows AV1, with a restart every 130 ms or so until then
+	for (double ms : {1200., 1700., 4000., 6000.}) { Run r; r.fps = 144; r.play(20); CHECK(r.restarts((int)(ms / 130), 130) < 0); r.play(60000); CHECK(r.l.works); }
+	{ Run r; r.play(20); for (int i = 0; i < 50; i++) { CHECK(r.restarts(20, 130) < 0); r.play(2000); } }      // stops for a moment every time
+	{ ResetLoop l; double t = 1; int n = 0; l.picture(t, 960, 3840, -1); while (!l.restart(t, 4000)) t += 130, n++; CHECK(n > 29 && n < 33); }   // less patience
 	// the 1.1.0 report (960 wide): fine for minutes, then bursts of 4 to 10 restarts every minute or two, at 25 to 90 fps
 	for (double fps : {18., 25., 50., 90.}) for (double gap : {150., 220., 480.}) { Run r; r.fps = fps; r.play(15000); for (int i = 0; i < 200; i++) { CHECK(r.restarts(4 + i % 7, gap) < 0); r.play(3000 + i % 5 * 20000); } CHECK(r.restarts(500, gap) < 0); }
 	{ Run r; r.play(15000); CHECK(r.l.works); r.w = 1280; r.mode = 1; r.play(20); CHECK(r.restarts(1000, 220) > 0); }   // another size has to prove itself

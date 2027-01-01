@@ -11,8 +11,10 @@ Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
   headset install, and Steam Link struggling at the chosen bitrate multiplier (with a button to lower it). The driver log
   lists **every encoder restart**, whatever RuBi is set to, and Steam Link's own bitrate target every 10 s. **Full colour no longer switches itself off on a struggling
   connection**: a size that has streamed fine for 10 s can't be one "the headset can't decode", however often Steam Link restarts
-  the stream later (it used to lose that size until SteamVR restarted). Choosing another colour mode also tries again. PC only: the
-  headset part stays 1.2.3.
+  the stream later (it used to lose that size until SteamVR restarted). Choosing another colour mode also tries again. A headset
+  that needs a few seconds before it shows the first AV1 picture no longer costs the stream its full colour: RuBi now gives a new
+  size 8 s. In the app, a warning about a stream that has ended says so, and a headset part that is clearly working is no longer
+  reported as removed. PC only: the headset part stays 1.2.3.
 - **1.1.1**: fixes AV1 never starting on some PCs (the stream restarted over and over, then went back to HEVC). With some
   NVIDIA cards or drivers, the AV1 stream gave Steam Link's largest size (3200x8192) as the picture size, and the headset
   tried to set up for that. The encoder is now opened at the picture's real size, and again when the size changes. The
