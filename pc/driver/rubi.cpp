@@ -42,6 +42,7 @@
 #include "nvEncodeAPI.h"
 #include "openvr_driver.h"
 #include "link_health.h"
+#include "reset_loop.h"
 #include "vrlink_patch.h"
 
 #ifndef RUBI_VERSION
@@ -142,6 +143,7 @@ struct Settings {
 };
 static Settings g_set;
 
+static void retry_sizes();
 static void settings_poll()
 {
 	static double last = -1e9;
@@ -191,6 +193,7 @@ static void settings_poll()
 		}
 		if (f) fclose(f);
 	}
+	if (s.mode != g_set.mode) retry_sizes();
 	g_set = s;
 	rubi_log("[RuBi] settings%s: mode %s, luma adjustment %s, colour QP offset %+d", has ? "" : " (no settings.txt: defaults)",
 	         s.mode < 0 ? "off (stock 4:2:0)" : mode_name(s.mode), s.luma_adjust ? "on" : "off",
@@ -934,29 +937,22 @@ static bool mark_failed(uint32_t w, uint32_t h)   // true the first time
 	g_failed[next++ % 16] = {w, h};
 	return true;
 }
-// 1.0.2: safety net for a packed size the headset can't decode. Steam Link then never gets a picture and restarts the
-// stream (an encoder reset) several times a second; a healthy stream restarts only now and then. 10 restarts within 4 s
-// while packed: that size goes back to stock 4:2:0 until the encoder is destroyed, with a notice in the app.
-static struct { uint32_t w = 0, h = 0; double t[10] = {}; unsigned n = 0; uint32_t fw = 0, fh = 0; } g_rloop;
-static double g_rloop_s = 0;
-static bool reset_loop(uint32_t w, uint32_t h)
+// 1.0.2: safety net for a packed size the headset can't decode (reset_loop.h). Such a size stays stock 4:2:0 until the encoder is
+// destroyed or, 1.1.2, until another colour mode is chosen in the app, which tries everything again.
+static struct : ResetLoop { uint32_t fw = 0, fh = 0; } g_rloop;
+static uint32_t g_told_key = 0, g_logged_key = 0;      // sizes already in the log
+static void retry_sizes()
 {
-	if (g_rloop.w != w || g_rloop.h != h) { g_rloop.w = w; g_rloop.h = h; g_rloop.n = 0; }
-	const double now = now_ms();
-	// 1.1.2: a headset that is still connecting gets restarts at nearly every picture for a moment: those count as one
-	if (g_rloop.n && now - g_rloop.t[(g_rloop.n - 1) % 10] < 100.0) return false;
-	g_rloop.t[g_rloop.n++ % 10] = now;
-	if (g_rloop.n < 10 || now - g_rloop.t[g_rloop.n % 10] > 4000.0) return false;
-	g_rloop_s = (now - g_rloop.t[g_rloop.n % 10]) / 1000.0;
-	g_rloop.n = 0;
-	return true;
+	memset(g_failed, 0, sizeof(g_failed));
+	g_rloop = {};
+	g_told_key = g_logged_key = 0;
 }
 static void reset_loop_check(uint32_t w, uint32_t h, int mode)
 {
-	if (!reset_loop(w, h) || !mark_failed(w, h)) return;
+	if (!g_rloop.restart(now_ms()) || !mark_failed(w, h)) return;
 	g_rloop.fw = w; g_rloop.fh = h;
 	rubi_log("[RuBi] %ux%u: Steam Link restarted the stream 10 times in %.1f s while packed (%s): the headset can't "
-	         "decode this picture size", w, h, g_rloop_s, mode_name(mode));
+	         "decode this picture size", w, h, g_rloop.seconds, mode_name(mode));
 }
 // 0.1.2: vrlink's own reconfigure for the current size (deep copy), to go back to its picture if a packed encode fails
 static NV_ENC_RECONFIGURE_PARAMS g_vr_reconf;
@@ -1328,7 +1324,7 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 			const uint32_t w = p->reInitEncodeParams.encodeWidth, h = p->reInitEncodeParams.encodeHeight;
 			if (g_av1.mode >= 0) reset_loop_check(w, h, g_av1.mode);
 			// no picture even with plain AV1, right from the start: a headset without RuBi's AV1 part
-			else if (g_av1.frames < 3000 && reset_loop(w, h)) {
+			else if (g_av1.frames < 3000 && g_rloop.restart(now_ms())) {
 				av1_stop("the headset shows no AV1 picture (is the headset part up to date?)");
 				av1::close(true);
 				return NV_ENC_SUCCESS;
@@ -1360,10 +1356,9 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 	if (mode < 0 && g_set.mode >= 0 && vh) {
 		// 1.0.2: a full colour mode is chosen but this size stays stock (too big to pack, or refused before): say so
 		// in the reconfigure line the app reads, so it can tell the user what's live
-		static uint32_t told_key = 0;
 		const uint32_t key = ip.encodeWidth << 16 ^ vh;
-		if (told_key != key) {
-			told_key = key;
+		if (g_told_key != key) {
+			g_told_key = key;
 			rubi_log("[RuBi] reconfigure %ux%u -> %ux%u, off (no full colour mode fits this size)", ip.encodeWidth, vh,
 			         ip.encodeWidth, vh);
 		}
@@ -1391,9 +1386,8 @@ static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_P
 		g_vr_saved = true;
 	}
 	uint32_t ph = packed_height(vh, mode);
-	static uint32_t logged_key = 0;
-	if (logged_key != (ip.encodeWidth << 16 ^ vh ^ (uint32_t)mode << 30)) {
-		logged_key = ip.encodeWidth << 16 ^ vh ^ (uint32_t)mode << 30;
+	if (g_logged_key != (ip.encodeWidth << 16 ^ vh ^ (uint32_t)mode << 30)) {
+		g_logged_key = ip.encodeWidth << 16 ^ vh ^ (uint32_t)mode << 30;
 		rubi_log("[RuBi] reconfigure %ux%u -> %ux%u, %s", ip.encodeWidth, vh, ip.encodeWidth, ph, mode_name(mode));
 	}
 	if (ip.darHeight == vh) ip.darHeight = ph;
@@ -1726,7 +1720,7 @@ static bool av1_encode(void *encoder, NV_ENC_PIC_PARAMS *p, NVENCSTATUS &r)
 			         mode >= 0 ? mode_name(mode) : g_set.mode < 0 ? "4:2:0" : "off (no full colour mode fits this size)");
 		}
 		const int e = av1_picture(encoder, static_cast<ID3D11Texture2D *>(tex), p, mode, err, sizeof(err));
-		if (!e) { g_av1.mode = mode; break; }
+		if (!e) { g_av1.mode = mode; g_rloop.picture(now_ms(), w, h, mode); break; }
 		if (mode >= 0) {      // once more with Steam Link's own picture, in a fresh session
 			rubi_log("[RuBi] AV1 at %ux%u (%s): %s; plain 4:2:0 at this size", w, packed_height(h, mode), mode_name(mode), err);
 			mark_failed(w, h);
@@ -1809,6 +1803,7 @@ static NVENCSTATUS NVENCAPI hook_Encode(void *encoder, NV_ENC_PIC_PARAMS *p)
 		return rs;
 	}
 	double t0 = now_ms();
+	g_rloop.picture(t0, p->inputWidth, p->inputHeight, g_applied_mode);
 	g_frames++;
 	void *vr = nullptr;
 	{

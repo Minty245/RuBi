@@ -344,7 +344,7 @@ const AlertDef kAlerts[] = {
      "Steam Link is sending a different codec, so you're getting its normal 4:2:0. Set Steam Link to HEVC, then restart the stream.", "", ""},
     {"headset_decode", "bad", "colour", "The headset couldn't show {chosen}",
      "You're getting Steam Link's normal 4:2:0 instead. Lower the encoded video size in Steam Link's settings, or pick another "
-     "colour mode. If it keeps happening, send the log.", "Open the log", "log"},
+     "colour mode. To try again, set Colour to Off and back. If it keeps happening, send the log.", "Open the log", "log"},
     {"encoder_refused", "bad", "colour", "Your graphics card refused {chosen}",
      "You're getting Steam Link's normal 4:2:0 instead. Lower the encoded video size in Steam Link's settings, or pick another "
      "colour mode.", "Open the log", "log"},
