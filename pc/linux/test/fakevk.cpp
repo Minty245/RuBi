@@ -73,12 +73,12 @@ static VKAPI_ATTR void VKAPI_CALL ResetQP(VkDevice, VkQueryPool, uint32_t, uint3
 static VKAPI_ATTR void VKAPI_CALL BeginQ(VkCommandBuffer, VkQueryPool, uint32_t q, VkQueryControlFlags) { std::lock_guard<std::recursive_mutex> l(mx); cur_q = q; }
 static VKAPI_ATTR void VKAPI_CALL EndQ(VkCommandBuffer, VkQueryPool, uint32_t) {}
 static void slot(const VkVideoReferenceSlotInfoKHR *s, const char *what) { if (!s || !s->pPictureResource) return; auto &r = *s->pPictureResource; if (r.codedExtent.width != sps_now.w || r.codedExtent.height != sps_now.h) BAD("%s slot %d is %ux%u, stream %ux%u", what, s->slotIndex, r.codedExtent.width, r.codedExtent.height, sps_now.w, sps_now.h); auto i = imgs[views[r.imageViewBinding]]; if (i.e.width < r.codedExtent.width) BAD("%s picture too narrow", what); }
-static uint32_t rc_now[3], rc_said;   // I, P, average in force: a begin has to repeat what the last control set
+static uint32_t rc_now[3], rc_said;   // mode, maximum, average in force: a begin has to repeat what the last control set
 static bool rc_of(const void *n, uint32_t *o)
 {
 	for (auto *b = (const VkBaseInStructure *)n; b; b = b->pNext) if (b->sType == VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_INFO_KHR) {
-		auto *r = (const VkVideoEncodeRateControlInfoKHR *)b; auto *h = (const VkVideoEncodeH265RateControlLayerInfoKHR *)r->pLayers[0].pNext;
-		o[0] = h->useMaxFrameSize ? h->maxFrameSize.frameISize : 0; o[1] = h->useMaxFrameSize ? h->maxFrameSize.framePSize : 0; o[2] = (uint32_t)r->pLayers[0].averageBitrate; return true;
+		auto *r = (const VkVideoEncodeRateControlInfoKHR *)b;
+		o[0] = (uint32_t)r->rateControlMode; o[1] = (uint32_t)r->pLayers[0].maxBitrate; o[2] = (uint32_t)r->pLayers[0].averageBitrate; return true;
 	}
 	return false;
 }
@@ -86,7 +86,9 @@ static VKAPI_ATTR void VKAPI_CALL BeginV(VkCommandBuffer, const VkVideoBeginCodi
 static VKAPI_ATTR void VKAPI_CALL ControlV(VkCommandBuffer, const VkVideoCodingControlInfoKHR *i)
 {
 	std::lock_guard<std::recursive_mutex> l(mx);
-	if (rc_of(i->pNext, rc_now) && rc_said++ < 1) fprintf(stderr, "FAKE: picture limit: keyframes %u, others %u bits at %u bit/s\n", rc_now[0], rc_now[1], rc_now[2]);
+	if (!rc_of(i->pNext, rc_now)) return;
+	if (rc_now[0] == VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR && rc_now[1] != rc_now[2]) BAD("constant bitrate with maximum %u, average %u", rc_now[1], rc_now[2]);
+	if (rc_said++ < 1) fprintf(stderr, "FAKE: %s bitrate\n", rc_now[0] == VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR ? "constant" : "variable");
 }
 static VKAPI_ATTR void VKAPI_CALL EndV(VkCommandBuffer, const VkVideoEndCodingInfoKHR *) {}
 static VKAPI_ATTR VkResult VKAPI_CALL Map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize s, VkMemoryMapFlags f, void **p) { auto r = R(vkMapMemory)(d, m, o, s, f, p); if (m == bs_mem) bs = (uint8_t *)*p - o; return r; }
@@ -110,10 +112,12 @@ static VKAPI_ATTR void VKAPI_CALL Encode(VkCommandBuffer c, const VkVideoEncodeI
 	VkBufferImageCopy rg[2] = {{0, 0, 0, {VK_IMAGE_ASPECT_PLANE_0_BIT, 0, 0, 1}, {}, {w, hh, 1}}, {w * hh * 2ull, 0, 0, {VK_IMAGE_ASPECT_PLANE_1_BIT, 0, 0, 1}, {}, {w / 2, hh / 2, 1}}}; R(vkCmdCopyImageToBuffer)(c, im, VK_IMAGE_LAYOUT_GENERAL, p.b, 2, rg);
 	VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT}; R(vkCmdPipelineBarrier)(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
 }
-static VKAPI_ATTR VkResult VKAPI_CALL QPRes(VkDevice, VkQueryPool, uint32_t f, uint32_t, size_t, void *o, VkDeviceSize, VkQueryResultFlags)
+static VKAPI_ATTR VkResult VKAPI_CALL QPRes(VkDevice d_, VkQueryPool qp, uint32_t f, uint32_t cnt, size_t sz, void *o, VkDeviceSize st, VkQueryResultFlags fl)
 {
-	std::lock_guard<std::recursive_mutex> l(mx); Pic &p = pics[f]; const uint32_t off = env("FAKE_OFFSET"), n = 60000 + n_pic; uint32_t *v = (uint32_t *)o; v[0] = off; v[1] = n; v[2] = 1;
-	if (bs) { uint8_t *q = bs + p.off + off; memset(q, 0x55, n); const uint8_t s[] = {0, 0, 0, 1, (uint8_t)(p.idr ? 38 : 2), 1}; for (int i = 0; i < 4; i++) memcpy(q + i * 15000, s, 6); }
+	if (qp != (VkQueryPool)0x5150) return R(vkGetQueryPoolResults)(d_, qp, f, cnt, sz, o, st, fl);
+	std::lock_guard<std::recursive_mutex> l(mx); Pic &p = pics[f]; const uint32_t off = env("FAKE_OFFSET"), text = 60000 + n_pic, n = text + (rc_now[0] == VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR && !p.idr ? 90001 + n_pic : 0); uint32_t *v = (uint32_t *)o; v[0] = off; v[1] = n; v[2] = 1;
+	if (bs) { uint8_t *q = bs + p.off + off; memset(q, 0x55, n); const uint8_t s[] = {0, 0, 0, 1, (uint8_t)(p.idr ? 38 : 2), 1}; for (int i = 0; i < 4; i++) memcpy(q + i * 15000, s, 6);
+		if (n > text) { const uint8_t fd[] = {0, 0, 0, 1, 38 << 1, 1}; memcpy(q + text, fd, 6); memset(q + text + 6, 0xFF, n - text - 7); q[n - 1] = 0x80; } }   // filler, as constant bitrate brings
 	const char *d = getenv("OUT"); if (d && n_pic < 40) { std::string b = std::string(d) + "/pic" + std::to_string(n_pic); FILE *y = fopen((b + ".yuv").c_str(), "wb"); fwrite(p.p, 1, p.w * p.h * 3ull, y); fclose(y); y = fopen((b + ".txt").c_str(), "w"); fprintf(y, "%u %u %u\n", p.w, p.h, p.crop); fclose(y); }
 	n_pic++; return VK_SUCCESS;
 }

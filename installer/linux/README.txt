@@ -16,8 +16,8 @@ What to look at
  - Does it stay smooth at your refresh rate? (The encoder has about half as much more to do.)
 Then, before restarting the Frame, run ./collect-logs.sh and send back rubi-logs.tar.gz.
 
-Single pictures are limited to 20 ms of the bitrate, against hitches from very large ones. If the picture turns blocky for a
-moment in busy scenes, try picture_cap=30 in ~/.local/share/RuBi/settings.txt (0 = no limit) and restart SteamVR.
+RuBi uses constant bitrate, because AMD's encoder makes very large single pictures with Steam Link's variable one, and those can
+hitch. To compare, or if busy scenes look worse: rate_control=vbr in ~/.local/share/RuBi/settings.txt, then restart SteamVR.
 
 Off switch: set mode=off in ~/.local/share/RuBi/settings.txt and restart SteamVR.
 If SteamVR won't start: create an empty file /tmp/rubi_off, or run ./uninstall.sh.

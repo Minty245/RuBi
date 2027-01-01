@@ -44,5 +44,8 @@ t "the headset can't show it: restart after restart, then it reconnects" "" 768 
 $T/verify $T/out 0 12 5 $T/atlas768 768 >/dev/null && $T/verify $T/out 25 26 -1 $T/atlas768 768 >/dev/null && $T/verify $T/out 27 29 5 $T/atlas768 768 | tail -1 | sed 's/^/  /' || { echo "  WRONG"; fails=$((fails+1)); }
 # a headset that is still connecting: restarts at every picture for a moment, no reason to give up
 t "a burst of restarts while the headset connects" 5 768 14 1 $R A=1
-t "no limit on a picture's size" 5 768 3 0 $R A=1 "picture_cap=0"
+# constant bitrate: no filler left in what Steam Link gets (60000 + n bytes of picture, 256 of marker)
+t "constant bitrate's filler" 5 768 9 4 $R A=1
+for i in 0 1 2 3 4 5 6 7 8; do [ "$(stat -c %s $T/out/pic$i.hevc)" = $((60256 + i)) ] || { echo "  WRONG: picture $i has $(stat -c %s $T/out/pic$i.hevc) bytes"; fails=$((fails+1)); }; done
+t "rate_control=vbr" 5 768 3 0 $R A=1 "rate_control=vbr"
 echo "RESULT: $([ $fails = 0 ] && echo PASS || echo "FAIL ($fails)")"; exit $fails

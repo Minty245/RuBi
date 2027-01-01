@@ -15,8 +15,8 @@
 // Anything unexpected leaves Steam Link's own picture: a size that doesn't fit is never touched, and a single picture that
 // couldn't be packed is sent as plain 4:2:0 and marked as such.
 //
-// Settings: ~/.local/share/RuBi/settings.txt, "mode=444f" (default) or "mode=off", "picture_cap=20" (see Cap), read whenever
-// a stream starts.
+// Settings: ~/.local/share/RuBi/settings.txt, "mode=444f" (default) or "mode=off", "rate_control=cbr" (default; see Rate) or "vbr",
+// read whenever a stream starts.
 // Off switch: a file /tmp/rubi_off when SteamVR starts. Log: ~/.local/share/RuBi/logs/rubi.log (sizes and timings only; no
 // picture, account or address).
 // SPDX-License-Identifier: MIT
@@ -32,6 +32,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include <dlfcn.h>
@@ -94,15 +95,14 @@ static void open_log()
 	g_log = open(f.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
 }
 
-// How big one picture may get, in ms of the stream's bitrate (20 = 500 KB at 200 Mbps); 0 = no limit. AMD's encoder otherwise
-// goes up to 1.8 MB now and then (seen on an RX 9070 XT), and the headset then takes up to 45 ms for that picture.
-static int g_cap_ms = 20;
-static int g_cap_now = 0;      // the one the encoder has
+// Constant bitrate instead of Steam Link's variable one (see Rate).
+static bool g_cbr = true;
+static bool g_cbr_now = false;      // what the encoder has
 
 // true unless settings.txt says mode=off. Only one layout exists here so far, so every other mode means 4:4:4 Foveated.
 static bool full_colour_wanted()
 {
-	g_cap_ms = 20;
+	g_cbr = true;
 	const std::string d = data_dir();
 	FILE *f = d.empty() ? nullptr : fopen((d + "/settings.txt").c_str(), "re");
 	if (!f) return true;
@@ -111,8 +111,7 @@ static bool full_colour_wanted()
 	while (fgets(l, sizeof l, f)) {
 		char v[32];
 		if (sscanf(l, " mode = %31[A-Za-z0-9]", v) == 1) on = strcasecmp(v, "off") != 0;
-		int n;
-		if (sscanf(l, " picture_cap = %d", &n) == 1) g_cap_ms = n <= 0 ? 0 : std::min(std::max(n, 10), 200);
+		if (sscanf(l, " rate_control = %31[A-Za-z]", v) == 1) g_cbr = strcasecmp(v, "vbr") != 0;
 	}
 	fclose(f);
 	return on;
@@ -123,7 +122,7 @@ static const VkFormat k_p010 = VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK
 static const uint64_t k_frame_pixels = 1536ull * 6144ull;   // Steam Link sets the Frame's decoder up for this much
 static uint32_t column(uint32_t w) { return (w / 2 + 63) & ~63u; }
 
-struct Img { uint32_t w = 0, h = 0, full = 0; VkFormat fmt = VK_FORMAT_UNDEFINED; VkImageUsageFlags usage = 0; bool packed = false; };   // w: as Steam Link asked; full: real width
+struct Img { uint32_t w = 0, h = 0, full = 0; VkFormat fmt = VK_FORMAT_UNDEFINED; VkImageUsageFlags usage = 0; bool packed = false; int ts = -1; };   // w: as Steam Link asked; full: real width
 struct View { VkImage img = VK_NULL_HANDLE; VkFormat fmt = VK_FORMAT_UNDEFINED; };
 struct Set { VkImageView in = VK_NULL_HANDLE, luma = VK_NULL_HANDLE, chroma = VK_NULL_HANDLE; };   // bindings 4, 12, 13 of Steam Link's encode shaders
 struct Par { uint32_t w = 0, h = 0, e = 0, ctb = 64; };        // session parameters that describe a packed stream
@@ -131,9 +130,10 @@ struct Cmd {
 	VkPipeline pipe = VK_NULL_HANDLE; VkPipelineLayout lay = VK_NULL_HANDLE; VkDescriptorSet set = VK_NULL_HANDLE;   // last bound
 	Par par; int query = -1; bool idr = false;                  // video
 	std::vector<int> encodes;                                  // query slots this command buffer encodes into
+	int ts = -1;                                               // its pair of timestamps (see g_clk)
 };
 struct Buf { VkDeviceMemory mem = VK_NULL_HANDLE; VkDeviceSize off = 0; };
-struct Shot { bool live = false; int mode = 0; uint8_t *at = nullptr; uint32_t w = 0, h = 0, e = 0; double submit = 0; bool counted = false; };   // one encoded picture, by query slot
+struct Shot { bool live = false; int mode = 0; uint8_t *at = nullptr; uint32_t w = 0, h = 0, e = 0; double submit = 0; bool counted = false; int ts = -1; };   // one encoded picture, by query slot
 
 static std::mutex g_mx;                                        // guards everything below
 static VkDevice g_dev;                                         // the device Steam Link encodes on
@@ -155,7 +155,12 @@ static std::vector<uint32_t> g_refused;                        // widths the enc
 static std::vector<uint32_t> g_cant;                           // widths the headset couldn't show; forgotten when it reconnects
 static double g_last_submit, g_resumed;                        // last picture; first one after a pause (or ever)
 static std::vector<double> g_starts;                           // recent packed stream starts
-static struct { int n, packed, plain, idr, starts; double bytes, big, ms, ms_max, t; } g_s;
+static struct { int n, packed, plain, idr, starts, split; double bytes, big, filler, ms, ms_max, t, wait, draw, enc; } g_s;
+// Where the encode time goes: timestamps around the drawing of each picture, before it goes to the encoder. The GPU's clock is
+// matched to ours from the quickest start after a hand-over in the last 10 to 20 s, so waits come out a little too short.
+static VkInstance g_inst;
+static std::set<VkCommandBuffer> g_ours;                       // command buffers of Steam Link's encode device
+static struct { bool tried; VkQueryPool pool; double period, sub[16], off, off_prev, off_t; int next; } g_clk;
 static struct {                                                // our one compute pass
 	bool tried = false, ok = false;
 	VkDescriptorSetLayout dsl = VK_NULL_HANDLE; VkPipelineLayout lay = VK_NULL_HANDLE; VkPipeline pipe = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -170,7 +175,7 @@ static bool refused(uint32_t w) { return has(g_refused, w) || has(g_cant, w); }
 	X(vkGetInstanceProcAddr) X(vkGetDeviceProcAddr) X(vkCreateDevice) X(vkDestroyDevice) X(vkGetPhysicalDeviceVideoCapabilitiesKHR) \
 	X(vkCreateImage) X(vkDestroyImage) X(vkCreateImageView) X(vkDestroyImageView) X(vkBindBufferMemory) X(vkDestroyBuffer) X(vkMapMemory) X(vkUnmapMemory) X(vkFreeMemory) \
 	X(vkCreateQueryPool) X(vkGetQueryPoolResults) X(vkUpdateDescriptorSets) X(vkBeginCommandBuffer) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) \
-	X(vkCmdPipelineBarrier2) X(vkCmdBeginQuery) X(vkQueueSubmit) X(vkCmdBeginVideoCodingKHR) X(vkCmdControlVideoCodingKHR) X(vkCmdEncodeVideoKHR) \
+	X(vkAllocateCommandBuffers) X(vkCmdPipelineBarrier2) X(vkCmdBeginQuery) X(vkQueueSubmit) X(vkCmdBeginVideoCodingKHR) X(vkCmdControlVideoCodingKHR) X(vkCmdEncodeVideoKHR) \
 	X(vkCreateVideoSessionKHR) X(vkCreateVideoSessionParametersKHR) X(vkDestroyVideoSessionParametersKHR)
 #define X(n) static PFN_##n r_##n;
 FUNCS(X)
@@ -179,10 +184,20 @@ static PFN_vkVoidFunction wrap(const char *name, PFN_vkVoidFunction real);
 template <class T> static T dev_fn(const char *n) { return (T)r_vkGetDeviceProcAddr(g_dev, n); }
 #define DEV(n) auto n = dev_fn<PFN_##n>(#n)
 
-static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL w_vkGetInstanceProcAddr(VkInstance i, const char *n) { return wrap(n, r_vkGetInstanceProcAddr(i, n)); }
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL w_vkGetInstanceProcAddr(VkInstance i, const char *n) { if (i) g_inst = i; return wrap(n, r_vkGetInstanceProcAddr(i, n)); }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL w_vkGetDeviceProcAddr(VkDevice d, const char *n) { return wrap(n, r_vkGetDeviceProcAddr(d, n)); }
 
 // ------------------------------------------------------------------------------------------------------------ device
+static bool may_raise_priority()    // amdgpu wants CAP_SYS_NICE (23) for more than normal priority
+{
+	unsigned long long cap = 0;
+	if (FILE *f = fopen("/proc/self/status", "re")) {
+		char l[256];
+		while (fgets(l, sizeof l, f)) if (sscanf(l, "CapEff: %llx", &cap) == 1) break;
+		fclose(f);
+	}
+	return cap >> 23 & 1;
+}
 static void pass_destroy()   // caller holds g_mx
 {
 	if (g_dev && g_pass.tried) {
@@ -234,7 +249,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL w_vkCreateDevice(VkPhysicalDevice pd, cons
 	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) enc |= !strcmp(ci->ppEnabledExtensionNames[i], VK_KHR_VIDEO_ENCODE_H265_EXTENSION_NAME);
 	if (r != VK_SUCCESS || !enc) return r;
 	std::lock_guard<std::mutex> l(g_mx);
-	if (!g_dev) { g_dev = *o; rubi_log("Steam Link's encoder device is ready"); }
+	if (!g_dev) {
+		g_dev = *o;
+		VkPhysicalDeviceProperties p{};
+		if (auto f = (PFN_vkGetPhysicalDeviceProperties)r_vkGetInstanceProcAddr(g_inst, "vkGetPhysicalDeviceProperties")) f(pd, &p);
+		g_clk = {};
+		g_clk.period = p.limits.timestampComputeAndGraphics ? p.limits.timestampPeriod * 1e-6 : 0;
+		rubi_log("Steam Link's encoder device is ready: %s. SteamVR %s raise its GPU priority", p.deviceName, may_raise_priority() ? "may" : "may not");
+	}
 	else rubi_log("a second encoder device: left alone");
 	return r;
 }
@@ -244,8 +266,11 @@ static VKAPI_ATTR void VKAPI_CALL w_vkDestroyDevice(VkDevice d, const VkAllocati
 		std::lock_guard<std::mutex> l(g_mx);
 		if (d && d == g_dev) {
 			DEV(vkDeviceWaitIdle);
-			if (g_pass.tried && vkDeviceWaitIdle) vkDeviceWaitIdle(d);
+			if ((g_pass.tried || g_clk.pool) && vkDeviceWaitIdle) vkDeviceWaitIdle(d);
 			pass_destroy();
+			DEV(vkDestroyQueryPool);
+			if (g_clk.pool) vkDestroyQueryPool(g_dev, g_clk.pool, nullptr);
+			g_clk = {}; g_ours.clear();
 			g_img.clear(); g_view.clear(); g_set.clear(); g_cmd.clear(); g_buf.clear(); g_map.clear(); g_par.clear(); g_shot.clear();
 			g_vpool = VK_NULL_HANDLE; g_session = {}; g_pack = true; g_dev = VK_NULL_HANDLE;
 			rubi_log("Steam Link closed its encoder device");
@@ -384,14 +409,57 @@ static VKAPI_ATTR VkResult VKAPI_CALL w_vkBeginCommandBuffer(VkCommandBuffer c, 
 	{ std::lock_guard<std::mutex> l(g_mx); g_cmd[c] = {}; }
 	return r_vkBeginCommandBuffer(c, i);
 }
+static VKAPI_ATTR VkResult VKAPI_CALL w_vkAllocateCommandBuffers(VkDevice d, const VkCommandBufferAllocateInfo *i, VkCommandBuffer *o)
+{
+	const VkResult r = r_vkAllocateCommandBuffers(d, i, o);
+	std::lock_guard<std::mutex> l(g_mx);
+	if (r == VK_SUCCESS) for (uint32_t k = 0; k < i->commandBufferCount; k++) if (d == g_dev) g_ours.insert(o[k]); else g_ours.erase(o[k]);
+	return r;
+}
+// Timestamps before the first and after the last step of a picture's drawing. Callers hold g_mx.
+static void clock_start(VkCommandBuffer c)
+{
+	Cmd &m = g_cmd[c];
+	if (m.ts >= 0 || !g_dev || !g_clk.period || !g_ours.count(c)) return;
+	DEV(vkCreateQueryPool); DEV(vkCmdResetQueryPool); DEV(vkCmdWriteTimestamp);
+	if (!g_clk.tried) {
+		g_clk.tried = true;
+		VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0, VK_QUERY_TYPE_TIMESTAMP, 32};
+		if (!vkCreateQueryPool || !vkCmdResetQueryPool || !vkCmdWriteTimestamp || r_vkCreateQueryPool(g_dev, &q, nullptr, &g_clk.pool) != VK_SUCCESS) g_clk.pool = VK_NULL_HANDLE;
+		g_clk.off = g_clk.off_prev = -1e18;
+	}
+	if (!g_clk.pool) return;
+	m.ts = g_clk.next++ % 16;
+	g_clk.sub[m.ts] = 0;
+	vkCmdResetQueryPool(c, g_clk.pool, 2 * m.ts, 2);
+	vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_clk.pool, 2 * m.ts);
+}
+static int clock_end(VkCommandBuffer c)
+{
+	const int t = g_cmd[c].ts;
+	DEV(vkCmdWriteTimestamp);
+	if (t >= 0) vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, g_clk.pool, 2 * t + 1);
+	return t;
+}
+static void clock_read(int t, double now)      // once the picture is done
+{
+	uint64_t g[2];
+	if (t < 0 || !g_clk.pool || !g_clk.sub[t] || r_vkGetQueryPoolResults(g_dev, g_clk.pool, 2 * t, 2, sizeof g, g, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+	const double a = g[0] * g_clk.period, b = g[1] * g_clk.period, sub = g_clk.sub[t];
+	if (b < a) return;
+	if (now - g_clk.off_t > 10000) { g_clk.off_t = now; g_clk.off_prev = g_clk.off; g_clk.off = -1e18; }
+	g_clk.off = std::max(g_clk.off, sub - a);
+	const double off = std::max(g_clk.off, g_clk.off_prev);
+	g_s.split++; g_s.wait += a + off - sub; g_s.draw += b - a; g_s.enc += now - (b + off);
+}
 static VKAPI_ATTR void VKAPI_CALL w_vkCmdBindPipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p)
 {
-	if (b == VK_PIPELINE_BIND_POINT_COMPUTE) { std::lock_guard<std::mutex> l(g_mx); g_cmd[c].pipe = p; }
+	if (b == VK_PIPELINE_BIND_POINT_COMPUTE) { std::lock_guard<std::mutex> l(g_mx); g_cmd[c].pipe = p; clock_start(c); }
 	r_vkCmdBindPipeline(c, b, p);
 }
 static VKAPI_ATTR void VKAPI_CALL w_vkCmdBindDescriptorSets(VkCommandBuffer c, VkPipelineBindPoint b, VkPipelineLayout y, uint32_t f, uint32_t n, const VkDescriptorSet *s, uint32_t dn, const uint32_t *dy)
 {
-	if (b == VK_PIPELINE_BIND_POINT_COMPUTE && f == 0 && n) { std::lock_guard<std::mutex> l(g_mx); Cmd &m = g_cmd[c]; m.set = s[0]; m.lay = y; }
+	if (b == VK_PIPELINE_BIND_POINT_COMPUTE && f == 0 && n) { std::lock_guard<std::mutex> l(g_mx); Cmd &m = g_cmd[c]; m.set = s[0]; m.lay = y; clock_start(c); }
 	r_vkCmdBindDescriptorSets(c, b, y, f, n, s, dn, dy);
 }
 
@@ -441,13 +509,14 @@ static VKAPI_ATTR void VKAPI_CALL w_vkCmdPipelineBarrier2(VkCommandBuffer c, con
 		for (uint32_t k = 0; k < d->imageMemoryBarrierCount; k++) {
 			const VkImageMemoryBarrier2 &b = d->pImageMemoryBarriers[k];
 			auto i = g_img.find(b.image);
-			if (i == g_img.end() || i->second.full == i->second.w) continue;
-			if (b.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) i->second.packed = false;   // Steam Link starts a new picture in it
+			if (i == g_img.end() || i->second.fmt != k_p010) continue;
+			if (b.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) { i->second.packed = false; i->second.ts = -1; }   // Steam Link starts a new picture in it
 			// the hand-over to the encoder, on the compute side (the encoder's command buffer repeats it, with nothing bound)
 			if (b.newLayout != VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR || !(b.srcStageMask & VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) || !g_cmd[c].set) continue;
+			struct End { VkCommandBuffer c; Img &i; ~End() { i.ts = clock_end(c); } } end{c, i->second};   // after our pass, or without it
 			// In a stock stream the insets must stay as Steam Link drew them. (The first picture is drawn before the stream's
 			// header is made: if that then can't be a packed one, a single picture has wrong colours.)
-			if (!g_pack || refused(i->second.w)) continue;
+			if (!g_pack || i->second.full == i->second.w || refused(i->second.w)) continue;
 			const char *why = pack(c, b.image, i->second);
 			i->second.packed = !why;
 			static int told;
@@ -517,7 +586,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL w_vkCreateVideoSessionParametersKHR(VkDevi
 		if (!said || told_w != p.w || told != why) {
 			said = true; told_w = p.w; told = why;
 			if (why) rubi_log("stream %ux%u: Steam Link's own 4:2:0 picture (%s)", p.w, p.h, why);
-			else rubi_log("stream %ux%u: 4:4:4 Foveated, side by side in %ux%u, pictures up to %d ms of the bitrate", p.w, p.h, p.w + p.e, p.h, g_cap_ms);
+			else rubi_log("stream %ux%u: 4:4:4 Foveated, side by side in %ux%u, %s bitrate", p.w, p.h, p.w + p.e, p.h, g_cbr ? "constant" : "variable");
 		}
 	}
 	if (go) {
@@ -547,27 +616,20 @@ static VKAPI_ATTR void VKAPI_CALL w_vkDestroyVideoSessionParametersKHR(VkDevice 
 }
 
 static void widen(VkVideoPictureResourceInfoKHR &r, const Par &p) { if (r.codedExtent.width == p.w && r.codedExtent.height == p.h) r.codedExtent.width = p.w + p.e; }
-// Steam Link's rate control with a limit on a single picture's size (it leaves that open). Keyframes get half as much again.
-struct Cap {
-	VkVideoEncodeRateControlInfoKHR rc; std::vector<VkVideoEncodeRateControlLayerInfoKHR> l; std::vector<VkVideoEncodeH265RateControlLayerInfoKHR> h;
-	const void *make(const void *next, int ms)     // the pNext of a begin or control call; unchanged if it isn't what Steam Link usually sends
+// Constant bitrate instead of Steam Link's variable one, at the same average. With variable bitrate AMD's encoder doesn't keep to
+// any limit for a single picture (seen on an RX 9070 XT: up to 1.8 MB against 0.2 MB on average, with a limit of 0.5 MB set), and
+// the headset then takes up to 45 ms for it. Constant bitrate keeps them to about 2.5 times the average. What the encoder fills
+// calm pictures up with is taken off again (see strip).
+struct Rate {
+	VkVideoEncodeRateControlInfoKHR rc; std::vector<VkVideoEncodeRateControlLayerInfoKHR> l;
+	const void *make(const void *next, bool cbr)     // the pNext of a begin or control call
 	{
-		const VkVideoEncodeRateControlInfoKHR *in = (const VkVideoEncodeRateControlInfoKHR *)next;
-		if (!in || in->sType != VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_INFO_KHR || !in->layerCount || ms <= 0 ||
-		    !(in->rateControlMode & (VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR | VK_VIDEO_ENCODE_RATE_CONTROL_MODE_VBR_BIT_KHR))) return next;
+		const auto *in = (const VkVideoEncodeRateControlInfoKHR *)next;
+		if (!cbr || !in || in->sType != VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_INFO_KHR || in->rateControlMode != VK_VIDEO_ENCODE_RATE_CONTROL_MODE_VBR_BIT_KHR) return next;
 		rc = *in;
-		l.assign(in->pLayers, in->pLayers + in->layerCount); h.resize(l.size());
-		for (size_t i = 0; i < l.size(); i++) {
-			const auto *x = (const VkVideoEncodeH265RateControlLayerInfoKHR *)l[i].pNext;
-			if (!x || x->sType != VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_RATE_CONTROL_LAYER_INFO_KHR || x->useMaxFrameSize) return next;
-			h[i] = *x;
-			// In bits, although Vulkan says bytes: Mesa (26.3) hands the number on as it is, and AMD's encoder counts this limit in
-			// bits. Should either change, the limit is just 8 times looser; the other way round it would ruin the picture.
-			const uint32_t bits = (uint32_t)std::min<uint64_t>(l[i].averageBitrate / 1000 * (uint64_t)ms, 1u << 30);
-			h[i].useMaxFrameSize = VK_TRUE;
-			h[i].maxFrameSize = {bits / 2 * 3, bits, bits};
-			l[i].pNext = &h[i];
-		}
+		rc.rateControlMode = VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR;
+		l.assign(in->pLayers, in->pLayers + in->layerCount);
+		for (auto &x : l) x.maxBitrate = x.averageBitrate;
 		rc.pLayers = l.data();
 		return &rc;
 	}
@@ -594,17 +656,17 @@ static VKAPI_ATTR void VKAPI_CALL w_vkCmdBeginVideoCodingKHR(VkCommandBuffer c, 
 	Slots s;
 	VkVideoBeginCodingInfoKHR q = *b;
 	if (p.w) q.pReferenceSlots = s.make(b->pReferenceSlots, b->referenceSlotCount, p);
-	Cap cap;
-	q.pNext = cap.make(b->pNext, g_cap_now);                       // this call repeats the rate control in force
+	Rate rate;
+	q.pNext = rate.make(b->pNext, g_cbr_now);                      // this call repeats the rate control in force
 	r_vkCmdBeginVideoCodingKHR(c, &q);
 }
 static VKAPI_ATTR void VKAPI_CALL w_vkCmdControlVideoCodingKHR(VkCommandBuffer c, const VkVideoCodingControlInfoKHR *i)
 {
 	VkVideoCodingControlInfoKHR q = *i;
-	Cap cap;
+	Rate rate;
 	if (i->flags & VK_VIDEO_CODING_CONTROL_ENCODE_RATE_CONTROL_BIT_KHR) {
 		std::lock_guard<std::mutex> l(g_mx);
-		q.pNext = cap.make(i->pNext, g_cap_now = g_cmd[c].par.w ? g_cap_ms : 0);
+		q.pNext = rate.make(i->pNext, g_cbr_now = g_cmd[c].par.w && g_cbr);
 	}
 	r_vkCmdControlVideoCodingKHR(c, &q);
 }
@@ -627,9 +689,10 @@ static VKAPI_ATTR void VKAPI_CALL w_vkCmdEncodeVideoKHR(VkCommandBuffer c, const
 		Shot s;
 		s.live = true;
 		if (hp && hp->pStdPictureInfo && hp->pStdPictureInfo->flags.IrapPicFlag) g_s.idr++;
+		auto v = g_view.find(e->srcPictureResource.imageViewBinding);
+		auto i = v == g_view.end() ? g_img.end() : g_img.find(v->second.img);
+		if (i != g_img.end()) s.ts = i->second.ts;
 		if (p.w) {
-			auto v = g_view.find(e->srcPictureResource.imageViewBinding);
-			auto i = v == g_view.end() ? g_img.end() : g_img.find(v->second.img);
 			s.mode = i != g_img.end() && i->second.packed ? 5 : 6;   // 6: this one picture is plain 4:2:0 beside an unused column
 			s.w = p.w; s.h = p.h; s.e = p.e;
 			auto b = g_buf.find(e->dstBuffer);
@@ -678,6 +741,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL w_vkQueueSubmit(VkQueue q, uint32_t n, con
 		const double t = now_ms();
 		for (uint32_t i = 0; i < n; i++) for (uint32_t k = 0; k < s[i].commandBufferCount; k++) {
 			auto m = g_cmd.find(s[i].pCommandBuffers[k]);
+			if (m != g_cmd.end() && m->second.ts >= 0) g_clk.sub[m->second.ts] = t;
 			if (m == g_cmd.end() || m->second.encodes.empty()) continue;
 			for (int x : m->second.encodes) g_shot[x].submit = t;
 			if (!g_last_submit || t - g_last_submit > 1500) g_resumed = t;
@@ -721,12 +785,33 @@ static bool marker(uint8_t *o, uint32_t n, int mode, uint32_t w, uint32_t h, uin
 	return true;
 }
 
+// The size of a picture without the filler behind it: HEVC NAL type 38, FF bytes and an 80. Constant bitrate fills calm pictures
+// up to the full rate with it; the headset doesn't need it, and the connection is better off without.
+static size_t strip(const uint8_t *p, size_t n)
+{
+	for (;;) {
+		size_t e = n;
+		while (e && !p[e - 1]) e--;
+		if (e < 7 || p[e - 1] != 0x80) return n;
+		size_t k = e - 1;
+		while (k >= 8) { uint64_t v; memcpy(&v, p + k - 8, 8); if (v != ~0ull) break; k -= 8; }
+		while (k && p[k - 1] == 0xFF) k--;
+		if (k < 6 || p[k - 1] != 1 || p[k - 2] != 38 << 1 || p[k - 3] != 1 || p[k - 4] || p[k - 5]) return n;
+		k -= 5;
+		if (k && !p[k - 1]) k--;
+		n = k;
+	}
+}
+
 static void stats(double now)   // caller holds g_mx
 {
 	if (!g_s.t) g_s.t = now;
 	if (now - g_s.t < 10000) return;
 	const double s = (now - g_s.t) / 1000;
-	if (g_s.n) rubi_log("last %.0f s: %.1f fps, %.1f Mbps, encode %.2f ms avg %.2f max, biggest picture %.0f KB, %d in full colour, %d plain%s, %d keyframes, %d stream starts", s, g_s.n / s, g_s.bytes * 8e-6 / s, g_s.ms / g_s.n, g_s.ms_max,
+	char split[96] = "", fill[48] = "";
+	if (g_s.split) snprintf(split, sizeof split, " (%.1f waiting for the GPU, %.1f drawing, %.1f encoding)", g_s.wait / g_s.split, g_s.draw / g_s.split, g_s.enc / g_s.split);
+	if (g_s.filler) snprintf(fill, sizeof fill, " without %.1f Mbps of filler", g_s.filler * 8e-6 / s);
+	if (g_s.n) rubi_log("last %.0f s: %.1f fps, %.1f Mbps%s, encode %.2f ms avg %.2f max%s, biggest picture %.0f KB, %d in full colour, %d plain%s, %d keyframes, %d stream starts", s, g_s.n / s, g_s.bytes * 8e-6 / s, fill, g_s.ms / g_s.n, g_s.ms_max, split,
 	                    g_s.big / 1000, g_s.packed, g_s.plain, g_s.packed + g_s.plain < g_s.n ? " (and Steam Link's own)" : "", g_s.idr, g_s.starts);
 	g_s = {}; g_s.t = now;
 }
@@ -738,6 +823,9 @@ template <class T> static void patch_result(T *v, Shot &s, double now)   // Stea
 	const uint32_t head = s.at ? (uint32_t)g_align : 0;
 	if (head) {
 		const size_t off = io >= 0 ? (size_t)v[io] : 0;        // from where we told the encoder to start, head bytes further in
+		const size_t real = g_cbr_now ? strip(s.at + head + off, (size_t)v[ib]) : (size_t)v[ib];
+		g_s.filler += (double)v[ib] - (double)real;
+		v[ib] = (T)real;
 		if (marker(s.at + off, head, s.mode, s.w, s.h, s.e)) v[ib] = (T)(v[ib] + head);
 		else {
 			static int told;
@@ -749,6 +837,7 @@ template <class T> static void patch_result(T *v, Shot &s, double now)   // Stea
 	s.counted = true;
 	g_s.n++; g_s.bytes += (double)v[ib]; g_s.big = std::max(g_s.big, (double)v[ib]);
 	if (s.submit) { const double ms = now - s.submit; g_s.ms += ms; g_s.ms_max = std::max(g_s.ms_max, ms); }
+	clock_read(s.ts, now);
 	if (s.mode == 5) g_s.packed++; else if (s.mode == 6) g_s.plain++;
 	stats(now);
 }
