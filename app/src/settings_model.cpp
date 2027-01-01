@@ -8,7 +8,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
+#include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 
@@ -269,19 +272,104 @@ bool Settings::write()
 
 Status read_status(const fs::path &dir)
 {
-    Status s;
-    fs::path p = dir / "logs" / "rubi.log";
     std::string txt;
-    if (!read_text(p, &txt, 256 * 1024)) return s;
+    if (!read_text(dir / "logs" / "rubi.log", &txt, 256 * 1024)) return Status{};
+    return parse_log(txt);
+}
+
+// Log lines that mean something went wrong. until: 'd' the driver loads again (SteamVR restarted), 's' the next stream,
+// 'c' the next stream or a picture size that works.
+namespace {
+struct Sign { const char *text, *id; char until; };
+const Sign kSigns[] = {
+    {"Steam Link Pyrowave is loaded", "pyrowave", 'd'},
+    {"rubi_off (or slfc_off) present", "switched_off", 'd'},
+    {"NVENC function list version", "unknown_version", 'd'},
+    {"INCOMPLETE, inactive", "unknown_version", 'd'},
+    {"patched imports CreateInstance=0 GetProcAddress=0", "unknown_version", 'd'},
+    {"] back to Steam Link's own", "stream_lost", 's'},      // only with "FAILED", see below
+    {"Steam Link's own encode", "stream_lost", 's'},
+    {"was REMOVED", "stream_lost", 's'},
+    {"AV1 stopped while streaming", "av1_stopped", 's'},
+    {"AV1 not used for this stream", "av1_off", 's'},
+    {"8-bit NV12 input", "needs_10bit", 's'},
+    {"full colour is HEVC only", "needs_hevc", 's'},
+    {"late: no full colour until", "late", 's'},
+    {"the headset can't decode this picture size", "headset_decode", 'c'},
+    {"the headset couldn't decode it packed", "headset_decode", 'c'},
+    {"stock picture at this size", "encoder_refused", 'c'},
+    {"plain 4:2:0 at this size", "encoder_refused", 'c'},
+    {"could not build the packed picture", "colour_failed", 's'},
+    {"EncodePicture (packed", "colour_failed", 's'},
+    {"NOT aligned", "colour_failed", 'c'},
+    {"NVENC refused the bitrate", "multiplier_refused", 's'},
+    {"NVENC refused constant bitrate", "cbr_refused", 's'},
+    {"NVENC refused our preset", "options_refused", 's'},
+    {"two-pass / AQ: Steam Link gave no encoder config", "options_refused", 's'},
+    {"adaptive quantisation:", "aq_off", 'd'},               // only with " - off"
+    {"refused by Windows", "priority_refused", 'd'},
+    {"] packed reconfigure", "", 0},                         // it tries again; the lines after it say how that went
+    {"] reconfigure refused: ", "", 0}, {"] encode failed: ", "", 0},   // the GPU device's state, when it's fine
+};
+const Sign *find_sign(const char *l)
+{
+    for (const Sign &k : kSigns) {
+        if (!strstr(l, k.text)) continue;
+        if (!strcmp(k.text, "] back to Steam Link's own") && !strstr(l, "FAILED")) return nullptr;
+        if (!strcmp(k.id, "aq_off") && !strstr(l, " - off")) continue;
+        return *k.id ? &k : nullptr;
+    }
+    static const Sign pacing{"", "pacing_failed", 'd'}, other{"", "other", 's'};
+    if (strstr(l, "[vrlink patch] ")) return strstr(l, " - left ") ? &pacing : nullptr;
+    for (const char *w : {"failed", "refused", "staying out", "not hooking"})
+        if (strstr(l, w)) return &other;
+    return nullptr;
+}
+
+// The Frame's decoder (kFrameMaxHeight, kFrameMaxPixels and packed_height in the driver)
+int packed_h(int h, int mode) { return mode == 3 ? 2 * h : mode == 4 ? h + h / 2 : (h + h / 3 + 15) / 16 * 16; }
+} // namespace
+
+int mode_at(int m, int w, int h)
+{
+    if (m < 0) return -1;
+    auto fits = [&](int mode) { return packed_h(h, mode) <= 8192 && (long long)w * packed_h(h, mode) <= 1536ll * 6144; };
+    if (m == 4 && (h != 4 * w || w % 64 || !fits(4))) m = 3;
+    if (m == 3 && (!fits(3) || w % 64 || h % 64)) m = 1;
+    return fits(m) ? m : -1;
+}
+
+int mode_max_width(int mode)
+{
+    int best = 0;
+    for (int w = 64; w <= 2048; w += 64)
+        if (mode_at(mode, w, 4 * w) == mode) best = w;
+    return best;
+}
+
+Status parse_log(const std::string &txt)
+{
+    Status s;
     s.log_found = true;
     // Only the newest SteamVR session: from the last "driver ... loaded" line on.
-    size_t start = txt.rfind("RuBi driver ");
+    size_t start = txt.rfind("[RuBi] RuBi driver ");
     if (start != std::string::npos) start = txt.rfind('\n', start), start = start == std::string::npos ? 0 : start + 1;
     else start = 0;
     std::istringstream in(txt.substr(start));
     std::string line;
     bool open = false;
     std::map<std::string, bool> pacing;
+    std::map<std::string, char> until;
+    std::deque<int> recent;      // the last two minutes, one number per 10 s: 1 = lowered target, 2 = each restart
+    int restarts_seen = -1;
+    bool skip_window = true;
+    auto clear = [&](const char *which) {
+        for (auto it = until.begin(); it != until.end();)
+            if (strchr(which, it->second)) { s.problems.erase(it->first); it = until.erase(it); } else ++it;
+    };
+    auto new_link = [&] { s.link_dips = s.link_restarts = 0; s.link_struggling = false; recent.clear(); skip_window = true; };
+    double pending_mult = 1;
+    bool in_settings = false;
     while (std::getline(in, line)) {
         line = trim(line);
         const char *l = line.c_str();
@@ -292,6 +380,9 @@ Status read_status(const fs::path &dir)
             if (sscanf(m, "RuBi driver %31s", v) == 1) s.driver_version = v;
             s = Status{true, false, s.driver_version};
             pacing.clear();
+            until.clear();
+            new_link();
+            restarts_seen = -1;
             open = false;
         } else if ((m = strstr(l, " packed (")) && strstr(l, "frames,")) {
             const char *e = strchr(m + 9, ')');
@@ -302,14 +393,17 @@ Status read_status(const fs::path &dir)
             open = true;
         } else if ((m = strstr(l, "[RuBi] reconfigure ")) && sscanf(m, "[RuBi] reconfigure %ux%u -> %ux%u", &a, &b, &c, &d) == 4) {
             s.width = (int)a; s.height = (int)b; s.packed_height = (int)d;
-            s.notice.clear();
             open = true;
             const char *e = strstr(m, ", ");
             if (e) s.mode = e + 2;
+            if (!strstr(l, "off (no full colour mode")) clear("c");
         } else if (strstr(l, "[RuBi] Steam Link's encoder: ")) {
             open = true;
             s.av1 = false;      // a new stream; "AV1 is live" follows if it is one
             s.av1_problem.clear();
+            clear("cs");
+            restarts_seen = -1;
+            skip_window = true;
         } else if (strstr(l, "[RuBi] this stream will be AV1")) {
             s.av1_problem.clear();
         } else if ((m = strstr(l, "[RuBi] this stream's options: "))) {
@@ -336,10 +430,33 @@ Status read_status(const fs::path &dir)
             const char *e = strchr(m + 15, ':');
             if (e) pacing[std::string(m + 15, e)] = !strcmp(e, ": on");
         }
-        if (strstr(l, "failed") || strstr(l, "refused") || strstr(l, ": stock") || strstr(l, " - off") ||
-            strstr(l, "staying out") || strstr(l, "not hooking")) {
-            const char *t = strchr(l, '[');   // the line is "hh:mm:ss.mmm [RuBi] ..."
-            s.notice = t ? t : l;
+        // the multiplier in force: settings are logged as a block, and without a line for it when it's 1.0x
+        if (strstr(l, "[RuBi] settings")) { in_settings = true; pending_mult = 1; }
+        else if (in_settings && (m = strstr(l, "  bitrate multiplier "))) sscanf(m, "  bitrate multiplier %lfx", &pending_mult);
+        else if (in_settings && !strstr(l, "[RuBi]   ")) in_settings = false;
+        if (strstr(l, "[RuBi] bitrate ") && (m = strstr(l, "(set "))) sscanf(m, "(set %lfx)", &pending_mult);   // the block has scrolled away
+        if (!in_settings && std::fabs(pending_mult - s.multiplier) > 1e-3) { s.multiplier = pending_mult; new_link(); }
+        if ((m = strstr(l, ", Steam Link's target "))) {
+            double lo, hi;
+            int n;
+            if (sscanf(m, ", Steam Link's target %lf-%lf Mbps, %d restarts", &lo, &hi, &n) == 3) {
+                const int more = restarts_seen < 0 ? n : std::max(0, n - restarts_seen);
+                restarts_seen = n;
+                if (!skip_window) {     // the first one after a change is a mix of before and after
+                    const bool dip = lo < 0.9 * hi;
+                    s.link_dips += dip;
+                    s.link_restarts += more;
+                    recent.push_back(dip + 2 * more);
+                    if (recent.size() > 12) recent.pop_front();
+                    if (std::accumulate(recent.begin(), recent.end(), 0) >= 4) s.link_struggling = true;
+                }
+                skip_window = false;
+            }
+        }
+        if (const Sign *k = find_sign(l)) {
+            const char *t = strstr(l, "] ");  // the line is "hh:mm:ss.mmm [RuBi] ..."
+            s.problems[k->id] = trim(t ? t + 2 : l);
+            until[k->id] = k->until;
         }
     }
     for (auto &kv : pacing) s.pacing_on += kv.second;
@@ -365,6 +482,7 @@ HeadsetState read_headset_state(const fs::path &dir)
         if (k == "version") s.version = v;
         else if (k == "when") s.when = v;
         else if (k == "removed") s.removed = v == "1";
+        else if (k == "restart") s.needs_restart = v == "1";
     }
     return s;
 }

@@ -83,7 +83,9 @@ int main(int argc, char **argv)
     hooks.install_dir = getenv("RUBI_INSTALL_DIR") ? getenv("RUBI_INSTALL_DIR") : ".";
     hooks.version = "1.0.0";
     if (const char *a = getenv("RUBI_FAKE_AV1")) { const int v = atoi(a); hooks.av1 = [v] { return (rubi::Av1)v; }; }   // -1..2, see av1_support.h
-    if (getenv("RUBI_FAKE_STEAMVR")) hooks.steamvr_running = [] { return true; };   // preview a live stream
+    if (getenv("RUBI_FAKE_STEAMVR")) hooks.steamvr_uptime = [] { return atof(getenv("RUBI_FAKE_STEAMVR")); };   // seconds; preview a live stream
+    else hooks.steamvr_uptime = [] { return -1.0; };
+    if (getenv("RUBI_FAKE_DRIVER")) hooks.driver_loaded = [] { return atoi(getenv("RUBI_FAKE_DRIVER")); };
     rubi::App app(ctx, assets, hooks);
     if (!app.ok()) { fprintf(stderr, "document failed to load\n"); return 1; }
     if (!dump.empty()) return app.dump_texts(dump) ? 0 : 1;

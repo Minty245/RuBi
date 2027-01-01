@@ -6,7 +6,13 @@ Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
   encoder stops at 4352 rows. Needs headset layer v7.39. No app yet: settings.txt and scripts. `build-linux.sh` builds it.
 - **1.1.2**: the **uninstaller also removes the headset part** from the Frame over SSH, along with this PC's sign-in key. It asks
   first, and if the Frame can't be reached you can try again, remove only the PC part, or cancel. Fixes *Remove from the
-  Frame* saying "Headset part removed" when it never reached the Frame. PC only: the headset part stays 1.2.3.
+  Frame* saying "Headset part removed" when it never reached the Frame, and the headset install saying it worked with a
+  damaged package or a wrong password at the last step. **Problems are hard to miss in the app**: a red box when RuBi isn't
+  working or the stream isn't getting the colour mode you chose (too wide for 4:4:4, for example), an amber one when only part of
+  it is, each with what to do about it. New checks: SteamVR started without RuBi, the Frame still needs its restart after the
+  headset install, and Steam Link struggling at the chosen bitrate multiplier (with a button to lower it). The driver log
+  lists **every encoder restart**, whatever RuBi is set to, and Steam Link's own bitrate target every 10 s. PC only: the
+  headset part stays 1.2.3.
 - **1.1.1**: fixes AV1 never starting on some PCs (the stream restarted over and over, then went back to HEVC). With some
   NVIDIA cards or drivers, the AV1 stream gave Steam Link's largest size (3200x8192) as the picture size, and the headset
   tried to set up for that. The encoder is now opened at the picture's real size, and again when the size changes. The

@@ -41,6 +41,7 @@
 #include "av1_enc.h"
 #include "nvEncodeAPI.h"
 #include "openvr_driver.h"
+#include "link_health.h"
 #include "vrlink_patch.h"
 
 #ifndef RUBI_VERSION
@@ -1244,7 +1245,8 @@ static struct {
 	struct { void *key; double t; } e[32] = {};
 	unsigned next = 0;
 	uint64_t frames = 0, bytes = 0, qp = 0;
-	double sum = 0, max = 0, since = 0, ask = 0;
+	double sum = 0, max = 0, since = 0, ask = 0, last_ms = 0;
+	LinkHealth link;   // 1.1.2
 } g_tm;
 static void timing_start(void *key)
 {
@@ -1260,8 +1262,10 @@ static void timing_done(void *key, uint32_t bytes, uint32_t qp, bool av1)
 		if (e.key != key || !e.t) continue;
 		const double ms = now - e.t;
 		e.t = 0;
+		g_tm.last_ms = ms;
 		g_tm.sum += ms; g_tm.max = std::max(g_tm.max, ms); g_tm.frames++; g_tm.bytes += bytes; g_tm.qp += qp;
 	}
+	g_tm.link.frame(now);
 	if (!g_tm.since) g_tm.since = now;
 	if (now - g_tm.since < 10000 || !g_tm.frames) return;
 	const double n = (double)g_tm.frames, t = now - g_tm.since;
@@ -1269,16 +1273,41 @@ static void timing_done(void *key, uint32_t bytes, uint32_t qp, bool av1)
 	char more[24] = "";
 	if (av1) snprintf(extra, sizeof(extra), ", %llu keyframes so far", (unsigned long long)g_av1.keys);
 	if (av1) snprintf(more, sizeof(more), ", %zu buffers", av1::buffers());
+	char link[80] = "";    // the app reads this part: Steam Link's own target over these 10 s, against its best of the last minute
+	const LinkHealth::Window lw = g_tm.link.window();
+	if (lw.known) snprintf(link, sizeof(link), ", Steam Link's target %.0f-%.0f Mbps, %u restarts", lw.low / 1e6, lw.high / 1e6, g_tm.link.restarts);
 	if (t < 12000)    // not across a pause between streams
-		rubi_log("[RuBi] %s: %s, %.0f fps, %.1f Mbps (asked for %.1f), encode %.2f ms avg %.2f max, average QP %.1f%s%s", av1 ? "AV1" : "HEVC",
-		         (av1 ? av1::constant_bitrate() : g_mul.cbr_live) ? "CBR" : "VBR", n * 1000.0 / t, g_tm.bytes * 8.0 / t / 1000.0, g_tm.ask / 1e6, g_tm.sum / n, g_tm.max, g_tm.qp / n, extra, more);
+		rubi_log("[RuBi] %s: %s, %.0f fps, %.1f Mbps (asked for %.1f), encode %.2f ms avg %.2f max, average QP %.1f%s%s%s", av1 ? "AV1" : "HEVC",
+		         (av1 ? av1::constant_bitrate() : g_mul.cbr_live) ? "CBR" : "VBR", n * 1000.0 / t, g_tm.bytes * 8.0 / t / 1000.0, g_tm.ask / 1e6, g_tm.sum / n, g_tm.max, g_tm.qp / n, extra, more, link);
 	g_tm.frames = g_tm.bytes = g_tm.qp = 0;
 	g_tm.sum = g_tm.max = 0;
 	g_tm.since = now;
 }
 
+// 1.1.2: every encoder restart goes in the log, whatever RuBi is set to (the multiplier's brake lines only appear above 1.0x)
+static void link_note(const NV_ENC_RECONFIGURE_PARAMS *p)
+{
+	const NV_ENC_CONFIG *c = p->reInitEncodeParams.encodeConfig;
+	LinkHealth::Event e;
+	unsigned n;
+	double target, ms;
+	{
+		std::lock_guard<std::mutex> lk(g_tm.m);
+		target = g_tm.link.target;
+		e = g_tm.link.reconfigure(now_ms(), c ? c->rcParams.averageBitRate : 0, p->resetEncoder != 0);
+		n = g_tm.link.restarts;
+		ms = g_tm.last_ms;
+	}
+	if (e == LinkHealth::Restart && (n <= 200 || n % 50 == 0))
+		rubi_log("[RuBi] Steam Link restarted the encoder (#%u while streaming): its target was %.0f Mbps, the last picture took %.1f ms",
+		         n, target / 1e6, ms);
+	else if (e == LinkHealth::RestartAfterPause)
+		rubi_log("[RuBi] Steam Link restarted the encoder after a pause");
+}
+
 static NVENCSTATUS NVENCAPI hook_Reconfigure(void *encoder, NV_ENC_RECONFIGURE_PARAMS *p)
 {
+	if (p && p->version == NV_ENC_RECONFIGURE_PARAMS_VER) link_note(p);
 	if (p && p->version == NV_ENC_RECONFIGURE_PARAMS_VER && (p->resetEncoder || p->forceIDR))
 		mul_brake(p->resetEncoder ? "Steam Link reset the encoder" : "Steam Link asked for a keyframe");
 	if (p && p->version == NV_ENC_RECONFIGURE_PARAMS_VER && p->reInitEncodeParams.encodeConfig)
@@ -1946,6 +1975,7 @@ static NVENCSTATUS NVENCAPI hook_Init(void *encoder, NV_ENC_INITIALIZE_PARAMS *i
 	if (g_active.load())    // the app compares its settings with this line: "Restart the stream to apply ..."
 		rubi_log("[RuBi] this stream's options: codec=%s preset=%d two_pass=%d aq=%d aq_strength=%d", g_set.av1 ? "av1" : "hevc",
 		         g_set.preset, g_set.two_pass, g_set.aq, g_set.aq_strength);
+	{ std::lock_guard<std::mutex> lk(g_tm.m); g_tm.link = {}; }
 	g_mul.refused = g_mul.cbr_refused = nullptr;    // a new session may take what the last one refused
 	// 0.4.0: two-pass / spatial AQ for this stream; 0.5.0: preset
 	g_rc = {g_active.load() && (g_set.two_pass || g_set.aq || g_set.preset), g_set.two_pass, g_set.aq,

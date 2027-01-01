@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <chrono>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -113,17 +115,17 @@ const std::pair<const char *, const char *> kText[] = {
     {"stat.stream.name", "Stream"},
     {"stat.stream.idle", "Steam Link's picture size"},
     {"latency.line", "Steam Link timing capture, {time} (medians): PC {pc} ms \xC2\xB7 network {network} \xC2\xB7 headset " "decode {decode} \xC2\xB7 {decoded} ms game to decoded. Steam Link expects the Frame to show it " "{display} ms after that ({photon} ms game to photon). Compare modes in the same spot."},
-    {"warning.no_driver", "The driver hasn't run yet. Start SteamVR with Steam Link: the driver loads with it."},
-    {"warning.pyrowave", "Steam Link Pyrowave is also installed and loaded, so RuBi is staying out of the way. " "Use one or the other: disable one of them in SteamVR's Startup / Shutdown > Manage Add-ons."},
-    {"notice.driver", "Driver: {message}"},
-    {"notice.fallback", "{chosen} doesn't fit this {size} stream, so it's using {live} instead. Lower Steam Link's stream width to get {chosen} back."},
-    {"notice.av1", "AV1 isn't in use for this stream, it's HEVC: {reason}"},
     {"value.stock", "Steam Link's normal 4:2:0"},
     {"status.streaming", "Streaming"},
     {"status.not_streaming", "Not streaming"},
     {"status.no_driver", "Driver not started yet"},
     {"status.streaming.note", "Settings apply within a second."},
     {"status.streaming.note_mode", "{mode}. Settings apply within a second."},
+    {"stream.is", "your stream is {width}"},
+    {"stream.was", "your last stream was {width}"},
+    {"status.problem.note", "Problem: {problem}"},
+    {"colour.not_live", "You're getting {live}"},
+    {"colour.not_live_idle", "Too wide last time: {live}"},
     {"status.idle.note", "Settings are saved and apply when a stream starts."},
     {"headset.removed", "Removed from the headset on {when}."},
     {"headset.installed", "Version {version} installed from this PC on {when}."},
@@ -312,12 +314,82 @@ std::string format_value(Fmt f, double v)
     return fmt("%g", v);
 }
 
+// Everything that can go wrong, and how the app says it. "bad" (red): RuBi isn't working, or isn't giving the picture that
+// was chosen. "mild" (amber): it works, but not fully. needs: only shown while that setting is in use. Most ids come from
+// the driver's log (kSigns in settings_model.cpp); the others are found in find_alerts().
+struct AlertDef { const char *id, *level, *needs, *title, *text, *button, *action, *button2 = ""; };   // button2: "don't tell me again"
+const AlertDef kAlerts[] = {
+    {"switched_off", "bad", "", "RuBi is switched off",
+     "The file rubi_off in your %TEMP% folder keeps it from starting. Delete that file, then restart SteamVR.", "", ""},
+    {"pyrowave", "bad", "", "RuBi is off because Steam Link Pyrowave is running too",
+     "They can't be used together. Turn one of them off in SteamVR's Startup / Shutdown > Manage Add-ons, then restart SteamVR.", "", ""},
+    {"unknown_version", "bad", "", "RuBi doesn't recognise this version of Steam Link",
+     "An update changed something RuBi relies on, so it's leaving your stream alone. Look for a newer version of RuBi.", "Open the log", "log"},
+    {"not_loaded", "bad", "", "SteamVR started without RuBi",
+     "Turn RuBi on in SteamVR's Startup / Shutdown > Manage Add-ons, then restart SteamVR. SteamVR can switch add-ons off "
+     "after a crash.", "", ""},
+    {"stream_lost", "bad", "", "The video encoder ran into an error",
+     "Restart SteamVR. If it keeps happening, update your NVIDIA driver and send the log.", "Open the log", "log"},
+    {"av1_stopped", "bad", "", "AV1 stopped working: restart the stream",
+     "The headset is still waiting for AV1. Reconnect the Frame or restart SteamVR.", "Open the log", "log"},
+    {"too_wide", "bad", "colour", "{chosen} doesn't fit: your stream is too wide",
+     "It works up to {max} wide and {stream}, so it falls back to {live}. Lower the encoded video size in Steam Link's "
+     "settings to {max} or less.", "", ""},
+    {"odd_size", "bad", "colour", "{chosen} doesn't fit this stream size",
+     "It can't use every width and {stream}, so it falls back to {live}. Set the encoded video size in Steam Link's settings to "
+     "{lower} or {upper}.", "", ""},
+    {"needs_10bit", "bad", "colour", "Full colour needs 10-bit video",
+     "Steam Link is sending 8-bit, so you're getting its normal 4:2:0. Set Steam Link to 10-bit, then restart the stream.", "", ""},
+    {"needs_hevc", "bad", "colour", "Full colour needs HEVC",
+     "Steam Link is sending a different codec, so you're getting its normal 4:2:0. Set Steam Link to HEVC, then restart the stream.", "", ""},
+    {"headset_decode", "bad", "colour", "The headset couldn't show {chosen}",
+     "You're getting Steam Link's normal 4:2:0 instead. Lower the encoded video size in Steam Link's settings, or pick another "
+     "colour mode. If it keeps happening, send the log.", "Open the log", "log"},
+    {"encoder_refused", "bad", "colour", "Your graphics card refused {chosen}",
+     "You're getting Steam Link's normal 4:2:0 instead. Lower the encoded video size in Steam Link's settings, or pick another "
+     "colour mode.", "Open the log", "log"},
+    {"colour_failed", "bad", "colour", "{chosen} couldn't start",
+     "You're getting Steam Link's normal 4:2:0 instead. Restart SteamVR. If it happens again, send the log.", "Open the log", "log"},
+    {"late", "mild", "colour", "{chosen} starts with the next stream", "Reconnect the Frame or restart SteamVR.", "", ""},
+    {"not_live", "bad", "colour", "{chosen} is not on",
+     "You're getting {live} instead. Restart the stream. If that doesn't help, send the log.", "Open the log", "log"},
+    {"av1_off", "bad", "av1", "AV1 is not on: this stream is HEVC", "The reason: {reason}.", "Open the log", "log"},
+    {"headset_restart", "bad", "headset", "Restart the Frame to finish installing the headset part",
+     "Full colour won't look right until you do.", "", "", "I've restarted it"},
+    {"headset_removed", "bad", "headset", "The headset part was removed from the Frame",
+     "Without it the picture has wrong colours. Install it again, or set Colour to Off.", "Go to the Headset page", "headset"},
+    {"headset_missing", "mild", "headset", "Have you installed the headset part?",
+     "Without it the picture has wrong colours. It hasn't been installed from this PC yet.", "Go to the Headset page", "headset", "It's installed"},
+    {"headset_old", "mild", "headset", "The headset part needs an update",
+     "The Frame has version {version}, and this RuBi comes with {bundled}.", "Go to the Headset page", "headset"},
+    {"link", "mild", "multiplier", "Steam Link is struggling at {multiplier}",
+     "It has had to lower its own bitrate ({dips}) or restart the video ({restarts}). Both can cause stutter, and usually "
+     "mean the connection can't carry this much. A lower bitrate multiplier applies right away.", "Set it to {lower}", "mul_down"},
+    {"multiplier_refused", "mild", "multiplier", "The bitrate multiplier is not on",
+     "Your graphics card refused {multiplier}, so this stream uses Steam Link's own bitrate. Try a lower one.", "", ""},
+    {"cbr_refused", "mild", "cbr", "Constant bitrate is not on", "Your graphics card refused it, so this stream uses a variable bitrate.", "", ""},
+    {"options_refused", "mild", "options", "Your encoder settings are not on",
+     "Your graphics card refused two-pass, NVENC AQ or the encoder preset, so this stream uses Steam Link's own settings.", "Open the log", "log"},
+    {"aq_off", "mild", "aq", "RuBi AQ is not on", "It couldn't start for this stream.", "Open the log", "log"},
+    {"pacing_failed", "mild", "pacing", "A smoothness setting is not on",
+     "Faster stall recovery or No reset on a slow frame doesn't work with this version of Steam Link.", "Open the log", "log"},
+    {"priority_refused", "mild", "priority", "GPU priority is not on", "Windows refused it. Try 0 or lower.", "", ""},
+    {"other", "mild", "", "Something in RuBi didn't work", "{line}", "Open the log", "log"},
+    {"no_driver", "mild", "", "RuBi hasn't run yet", "Start SteamVR with Steam Link: RuBi starts with it.", "", ""},
+};
+
 struct Opt {
     Rml::String id, label;
     bool on = false, off = false, rec = false;   // off: can't be chosen right now
+    bool bad = false;                            // chosen, but the stream isn't getting it
+};
+struct Alert {
+    Rml::String id, level, title, text, button, action, button2;
+    bool operator==(const Alert &o) const { return id == o.id && title == o.title && text == o.text && button == o.button; }
 };
 struct Row {
     Rml::String key, label, display, tag, tagc, why;
+    bool bad = false;    // why: say it in red
     bool seg = false, slider = false, toggle = false, on = false, sub = false, changed = false, hide = false;
     float min = 0, max = 1, step = 0.1f, value = 0, pct = 0;
     std::vector<Opt> opts;
@@ -353,6 +425,11 @@ struct App::Impl {
     double next_status = 0, next_poll = 0;
     Av1 av1_card = Av1::Unknown;
     bool in_update = false, visible_change = true, vr_up = true;
+    bool not_loaded = false;           // SteamVR has been up for a while without RuBi's driver
+    double mode_picked = -100;         // when Colour last changed: the driver and its log need a moment to follow
+    double shown_mode = -99;
+    std::string colour_live;           // what the stream gets instead of the chosen colour mode ("" = it's fine)
+    std::set<std::string> seen_bad, dismissed;
     Rml::ElementDocument *doc = nullptr;
     Rml::DataModelHandle model;
     Status started;                    // the newest log state that says what the stream started with
@@ -361,7 +438,7 @@ struct App::Impl {
     std::vector<RmlText> rml_texts;   // page text in main.rml marked t="key"
 
     // bound variables
-    Rml::String section = "picture", title, footer_title, footer_sub, error, warning, notice, pending;
+    Rml::String section = "picture", title, footer_title, footer_sub, error, pending;
     Rml::String headset_line, headset_sub, about, quick_name, fold;
     bool streaming = false, can_install = false;
     bool tip_open = false;
@@ -370,6 +447,8 @@ struct App::Impl {
     std::string note_latency, note_pc, note_decode, note_stream;
     std::vector<Card> cards;
     std::vector<Stat> stats;
+    std::vector<Alert> alerts;
+    bool has_bad = false;
 
     Impl(Rml::Context *c, PlatformHooks h) : ctx(c), hooks(std::move(h)), dir(data_dir()), settings(dir) {}
 
@@ -400,6 +479,11 @@ struct App::Impl {
                 const bool on = std::fabs(settings.get("mode") - m.value) < 0.5;
                 r.opts.push_back({m.id, T(mk + ".label", m.label), on, false, m.rec});
                 if (on) { r.tag = T(mk + ".tag", m.tag); r.tagc = m.cost_level; }
+                if (on && !colour_live.empty()) {
+                    r.opts.back().bad = r.bad = true;
+                    r.tag.clear();       // its cost isn't what this stream pays
+                    r.why = fill(TK(streaming ? "colour.not_live" : "colour.not_live_idle"), {{"live", colour_live}});
+                }
             }
             return true;
         }
@@ -560,8 +644,138 @@ struct App::Impl {
         return true;
     }
 
+    // ---- problems
+    static std::string mode_name(int v)
+    {
+        for (const ModeDef &m : kModes)
+            if (v >= 0 && m.value == v) return T(std::string("mode.") + m.id + ".label", m.label);
+        return TK("value.stock");
+    }
+    double lower_multiplier() const    // halfway back to 1.0x, on a slider step
+    {
+        const double m = settings.get("multiplier");
+        return std::max(1.0, std::floor((1 + (m - 1) / 2) * 20 + 1e-6) / 20);
+    }
+    // what a dismissed alert is remembered by: this install of the headset part, not every later one
+    std::string dismiss_key(const std::string &id) const { return id + "@" + headset.when; }
+
+    bool needed(const std::string &n) const
+    {
+        auto on = [&](const char *k) { return settings.get(k) > 0.5; };
+        if (n == "colour") return !colour_off();
+        if (n == "headset") return !colour_off() || on("codec");
+        if (n == "av1") return on("codec");
+        if (n == "multiplier") return settings.get("multiplier") > 1.001;
+        if (n == "cbr") return on("rate_control");
+        if (n == "options") return on("two_pass") || on("aq") || settings.get("preset") > 0.5;
+        if (n == "aq") return on("adaptive") && !colour_off();
+        if (n == "pacing") return on("faster_recovery") || on("no_slow_reset");
+        if (n == "priority") return std::fabs(settings.get("gpu_priority")) > 0.5 && !colour_off();
+        return true;
+    }
+
+    std::vector<Alert> find_alerts()
+    {
+        std::map<std::string, std::string> found;      // id -> log line
+        const int chosen = (int)std::lround(settings.get("mode"));
+        const int w = status.width, h = status.height;
+        const int expect = mode_at(chosen, w, h);
+        colour_live.clear();
+
+        // RuBi itself. SteamVR loads its add-ons in the first seconds; the driver's first log line is from then.
+        if (not_loaded) found["not_loaded"];
+        else if (!status.log_found) found["no_driver"];
+
+        if (!found.count("not_loaded"))
+            for (auto &kv : status.problems) {
+                bool only_streaming = false;           // over and done with once the stream has ended
+                for (const char *k : {"av1_stopped", "late", "aq_off", "priority_refused"}) only_streaming |= kv.first == k;
+                if (streaming || !only_streaming) found.insert(kv);
+            }
+
+        // the colour mode isn't what was chosen. A size that doesn't fit is known at once, also from the last stream;
+        // for anything else the driver and its log get a few seconds to follow a change.
+        bool told = false;
+        for (const char *k : {"needs_10bit", "needs_hevc", "headset_decode", "encoder_refused", "colour_failed", "late", "pyrowave",
+                              "switched_off", "unknown_version", "not_loaded"}) told |= found.count(k) > 0;
+        const int max_w = mode_max_width(chosen);
+        if (chosen >= 0 && w > 0 && expect != chosen && !told) {
+            found[w > max_w ? "too_wide" : "odd_size"];
+            colour_live = mode_name(expect);
+        } else if (chosen >= 0 && streaming && told) {
+            colour_live = mode_name(-1);
+        } else if (chosen >= 0 && streaming && w > 0 && !status.mode.empty() && now_seconds() - mode_picked > 6) {
+            const std::string &lm = status.mode;
+            const int live = lm.find("gaze insets") != std::string::npos ? 4 : lm.rfind("4:4:4", 0) == 0 ? 3 : lm.rfind("4:2:2", 0) == 0 ? 1 : -1;
+            if (live != chosen) { found["not_live"]; colour_live = mode_name(live); }
+        }
+
+        // the headset part, as far as this PC knows; the Headset page says the same in its own words
+        if (headset.removed) found["headset_removed"];
+        else if (headset.version.empty()) found["headset_missing"];
+        else if (headset.needs_restart) found["headset_restart"];
+        else if (!bundled.empty() && headset.version != bundled) found["headset_old"];
+        for (auto it = found.begin(); it != found.end();) it = dismissed.count(dismiss_key(it->first)) ? found.erase(it) : std::next(it);
+        if (section == "headset") for (const char *k : {"headset_removed", "headset_missing", "headset_old"}) found.erase(k);
+
+        // the link, at the multiplier that is still chosen
+        if (status.link_struggling && std::fabs(settings.get("multiplier") - status.multiplier) < 0.005) found["link"];
+
+        auto times = [](int n) { return fmt("%.0f", n) + "\xC3\x97"; };
+        std::string reason = status.av1_problem;
+        std::vector<Alert> out;
+        for (int pass = 0; pass < 2; ++pass)           // red ones first
+            for (const AlertDef &a : kAlerts) {
+                auto it = found.find(a.id);
+                if (it == found.end() || !strcmp(a.level, "bad") != !pass || !needed(a.needs)) continue;
+                const std::string k = std::string("alert.") + a.id;
+                auto words = [&](const std::string &t) {
+                    return fill(t, {{"chosen", mode_name(chosen)}, {"live", colour_live}, {"max", fmt("%.0f", max_w)},
+                                    {"stream", fill(TK(streaming ? "stream.is" : "stream.was"), {{"width", fmt("%.0f", w)}})},
+                                    {"width", fmt("%.0f", w)}, {"lower", a.id == std::string("link") ? format_value(Fmt::Mul, lower_multiplier())
+                                                                                 : fmt("%.0f", w / 64 * 64)},
+                                    {"upper", fmt("%.0f", w / 64 * 64 + 64)}, {"reason", reason}, {"version", headset.version},
+                                    {"bundled", bundled}, {"multiplier", format_value(Fmt::Mul, settings.get("multiplier"))},
+                                    {"dips", times(status.link_dips)}, {"restarts", times(status.link_restarts)}, {"line", it->second}});
+                };
+                out.push_back({a.id, a.level, words(T(k + ".title", a.title)), words(T(k + ".text", a.text)),
+                               *a.button ? words(T(k + ".button", a.button)) : std::string(), a.action,
+                               *a.button2 ? T(k + ".button2", a.button2) : std::string()});
+            }
+        return out;
+    }
+    void update_alerts()
+    {
+        alerts = find_alerts();
+        has_bad = !alerts.empty() && alerts[0].level == "bad";
+        std::set<std::string> now;
+        bool fresh = false;
+        for (const Alert &a : alerts)
+            if (a.level == "bad") { now.insert(a.id); fresh |= !seen_bad.count(a.id); }
+        seen_bad = now;
+        if (fresh && doc && hooks.attention) hooks.attention();
+    }
+    void dismiss(const std::string &id)
+    {
+        dismissed.insert(dismiss_key(id));
+        std::ofstream f(dir / "app.txt", std::ios::binary | std::ios::trunc);
+        for (auto &k : dismissed) f << "dismissed=" << k << "\n";
+    }
+    void read_dismissed()
+    {
+        std::ifstream f(dir / "app.txt", std::ios::binary);
+        for (std::string l; std::getline(f, l);) {
+            while (!l.empty() && l.back() == '\r') l.pop_back();
+            if (l.rfind("dismissed=", 0) == 0) dismissed.insert(l.substr(10));
+        }
+    }
+
     void rebuild()
     {
+        streaming = status.live && vr_up && !not_loaded;
+        if (!streaming) status.live = false;   // the figures below follow
+        if (settings.get("mode") != shown_mode) { if (shown_mode > -99) mode_picked = now_seconds(); shown_mode = settings.get("mode"); }
+        update_alerts();
         nav.clear();
         for (const SectionDef &s : kSections) {
             std::string sk = std::string("page.") + s.id;
@@ -586,8 +800,6 @@ struct App::Impl {
         }
 
         const char *dash = "\xE2\x80\x94";
-        streaming = status.live && vr_up;
-        if (!streaming) status.live = false;   // the stats below follow
         stats.clear();
         const std::string ms = TK("unit.ms");
         stats.push_back({"stat.latency", TK("stat.latency.name"), capture.valid ? fmt("%.1f", capture.decoded_ms) : dash,
@@ -625,38 +837,13 @@ struct App::Impl {
             if (!pending.empty()) pending = fill(TK("restart.notice"), {{"settings", pending}});
         }
 
-        // driver state
-        warning.clear();
-        if (!status.log_found)
-            warning = TK("warning.no_driver");
-        else if (status.pyrowave_conflict)
-            warning = TK("warning.pyrowave");
-        notice = status.notice.empty() ? std::string() : fill(TK("notice.driver"), {{"message", status.notice}});
-        // 1.0.2: the live mode isn't the chosen one (the stream is too big for it): say so, even when it was handled
-        if (notice.empty() && streaming && status.width > 0 && !status.mode.empty()) {
-            const std::string &lm = status.mode;
-            const int live = lm.find("gaze insets") != std::string::npos ? 4 : lm.rfind("4:4:4", 0) == 0 ? 3
-                           : lm.rfind("4:2:2", 0) == 0 ? 1 : lm.rfind("copy", 0) == 0 ? 0 : -1;
-            const int chosen = (int)std::lround(settings.get("mode"));
-            if (chosen >= 0 && live != chosen) {
-                auto label = [](int v) {
-                    for (const ModeDef &m : kModes)
-                        if (m.value == v) return T(std::string("mode.") + m.id + ".label", m.label);
-                    return TK("value.stock");
-                };
-                notice = fill(TK("notice.fallback"),
-                              {{"chosen", label(chosen)}, {"live", live <= 0 ? TK("value.stock") : label(live)},
-                               {"size", fmt("%.0f", status.width) + "\xC3\x97" + fmt("%.0f", status.height)}});
-            }
-        }
-        if (notice.empty() && streaming && !status.av1_problem.empty())
-            notice = fill(TK("notice.av1"), {{"reason", status.av1_problem}});
         footer_title = streaming ? TK("status.streaming")
                      : status.log_found ? TK("status.not_streaming") : TK("status.no_driver");
         footer_sub = streaming ? (status.mode.empty() ? TK("status.streaming.note")
                                                         : fill(TK("status.streaming.note_mode"),
                                                                {{"mode", (status.av1 ? TK("setting.codec.av1") : TK("setting.codec.hevc")) + ", " + mode_label(status.mode)}}))
                                  : TK("status.idle.note");
+        if (has_bad) footer_sub = fill(TK("status.problem.note"), {{"problem", alerts[0].title}});
 
         // headset part
         can_install = !bundled.empty();
@@ -757,6 +944,9 @@ struct App::Impl {
         else if (a == "folder" && hooks.open_path) hooks.open_path(dir.u8string());
         else if (a == "frame_folder" && hooks.open_path) hooks.open_path((inst / "frame").u8string());
         else if (a == "steam_logs" && hooks.open_path) hooks.open_path(steam_logs.u8string());
+        else if (a == "headset") { section = "headset"; close_tips(); rebuild(); }
+        else if (a == "mul_down") { settings.set("multiplier", lower_multiplier()); rebuild(); }
+        else if (a.rfind("dismiss:", 0) == 0) { dismiss(a.substr(8)); rebuild(); }
         else if (a == "reset_all") { settings.reset_all(); rebuild(); }
         else if ((a == "install" || a == "uninstall") && hooks.run_headset) hooks.run_headset(a);
     }
@@ -771,6 +961,7 @@ struct App::Impl {
             h.RegisterMember("on", &Opt::on);
             h.RegisterMember("off", &Opt::off);
             h.RegisterMember("rec", &Opt::rec);
+            h.RegisterMember("bad", &Opt::bad);
         }
         c.RegisterArray<std::vector<Opt>>();
         if (auto h = c.RegisterStruct<Tip>()) {
@@ -787,6 +978,7 @@ struct App::Impl {
             h.RegisterMember("tag", &Row::tag);
             h.RegisterMember("tagc", &Row::tagc);
             h.RegisterMember("why", &Row::why);
+            h.RegisterMember("bad", &Row::bad);
             h.RegisterMember("seg", &Row::seg);
             h.RegisterMember("slider", &Row::slider);
             h.RegisterMember("toggle", &Row::toggle);
@@ -820,7 +1012,20 @@ struct App::Impl {
         }
         c.RegisterArray<std::vector<Stat>>();
 
+        if (auto h = c.RegisterStruct<Alert>()) {
+            h.RegisterMember("level", &Alert::level);
+            h.RegisterMember("title", &Alert::title);
+            h.RegisterMember("text", &Alert::text);
+            h.RegisterMember("button", &Alert::button);
+            h.RegisterMember("action", &Alert::action);
+            h.RegisterMember("button2", &Alert::button2);
+            h.RegisterMember("id", &Alert::id);
+        }
+        c.RegisterArray<std::vector<Alert>>();
+
         c.Bind("section", &section);
+        c.Bind("alerts", &alerts);
+        c.Bind("has_bad", &has_bad);
         c.Bind("title", &title);
         c.Bind("nav", &nav);
         c.Bind("quick", &quick);
@@ -835,8 +1040,6 @@ struct App::Impl {
         c.Bind("footer_title", &footer_title);
         c.Bind("footer_sub", &footer_sub);
         c.Bind("error", &error);
-        c.Bind("warning", &warning);
-        c.Bind("notice", &notice);
         c.Bind("headset_line", &headset_line);
         c.Bind("headset_sub", &headset_sub);
         c.Bind("can_install", &can_install);
@@ -929,6 +1132,13 @@ struct App::Impl {
         for (auto &t : rml_texts) t.el->SetInnerRML(T(t.key, t.def));
     }
 
+    bool ask_steamvr()       // true: it's running
+    {
+        const double up = hooks.steamvr_uptime ? hooks.steamvr_uptime() : 0;
+        not_loaded = up > 30 && hooks.driver_loaded && hooks.driver_loaded() == 0;   // add-ons load in the first seconds
+        return up >= 0;
+    }
+
     void refresh_files()
     {
         bundled = bundled_headset_version(std::filesystem::u8path(hooks.install_dir));
@@ -949,7 +1159,8 @@ App::App(Rml::Context *ctx, const std::string &assets_dir, PlatformHooks hooks) 
     g_tx.path = std::filesystem::u8path(assets_dir) / "text.txt";
     g_tx.load();
     d->status = read_status(d->dir);
-    d->vr_up = d->hooks.steamvr_running ? d->hooks.steamvr_running() : true;
+    d->vr_up = d->ask_steamvr();
+    d->read_dismissed();
     if (d->hooks.av1) d->av1_card = d->hooks.av1();
     d->refresh_files();
     if (d->headset.version.empty() || d->headset.removed) d->fold = "ssh";   // not installed yet: the first steps are open
@@ -999,17 +1210,18 @@ bool App::tick()
         HeadsetState hs = d->headset;
         std::string b = d->bundled;
         d->refresh_files();
-        bool vr = d->hooks.steamvr_running ? d->hooks.steamvr_running() : true;
+        bool vr = d->ask_steamvr();
         bool changed = vr != d->vr_up || d->capture.file != before || s.live != d->status.live || s.mode != d->status.mode ||
                        std::fabs(s.our_ms - d->status.our_ms) > 0.005 || s.width != d->status.width ||
-                       s.notice != d->status.notice || s.av1 != d->status.av1 || s.av1_problem != d->status.av1_problem ||
+                       s.av1 != d->status.av1 || s.problems != d->status.problems ||
                        s.options_known != d->status.options_known || s.o_av1 != d->status.o_av1 || s.o_two_pass != d->status.o_two_pass ||
                        s.o_aq != d->status.o_aq || s.o_preset != d->status.o_preset || s.o_aq_strength != d->status.o_aq_strength || s.pyrowave_conflict != d->status.pyrowave_conflict ||
                        s.log_found != d->status.log_found || s.driver_version != d->status.driver_version ||
                        hs.version != d->headset.version || hs.when != d->headset.when || b != d->bundled;
         d->status = s;
         d->vr_up = vr;
-        if (changed) d->rebuild();
+        if (!vr || d->not_loaded) d->status.live = false;
+        if (changed || d->find_alerts() != d->alerts) d->rebuild();
     }
     bool v = d->visible_change;
     d->visible_change = false;
@@ -1069,6 +1281,14 @@ bool App::dump_texts(const std::string &path) const
     for (auto &t : d->rml_texts) line(t.key, t.def);
     o += "\n# ---- Figures, status and messages\n";
     for (auto &kv : kText) line(kv.first, kv.second);
+    o += "\n# ---- Problems: the red and amber boxes at the top (title, text, button)\n";
+    for (const AlertDef &a : kAlerts) {
+        const std::string k = std::string("alert.") + a.id;
+        line(k + ".title", a.title);
+        line(k + ".text", a.text);
+        if (*a.button) line(k + ".button", a.button);
+        if (*a.button2) line(k + ".button2", a.button2);
+    }
     std::ofstream f(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
     f << o;
     return bool(f);
