@@ -48,7 +48,8 @@ function Save-State($s) {
 $keyDir = Join-Path $data 'ssh'
 $key = Join-Path $keyDir 'id_ed25519'
 $keyName = "rubi@$($env:COMPUTERNAME -replace '[^A-Za-z0-9_.-]', '')"
-$base = @('-o', 'StrictHostKeyChecking=accept-new')
+# ServerAlive: a Frame that restarts can leave the Wi-Fi without closing the connection, and ssh would wait for it for minutes
+$base = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3')
 # Windows' own OpenSSH first: other copies on PATH (Git, MSYS2, Cygwin) read "C:\..." as a host name and keep their
 # own keys and known hosts.
 function Find-Tool($name) {
@@ -207,7 +208,7 @@ try {
     Write-Host ''
     Write-Host 'Headset part installed with full colour on.' -ForegroundColor Green
     if ($restart) {
-        Write-Host 'Restarting the Frame. If it does not restart by itself, please restart it by hand.'
+        Write-Host 'Restarting the Frame (this can take up to 15 seconds to finish here). If it does not restart by itself, please restart it by hand.'
         $sshLog = [IO.Path]::GetTempFileName()
         & $sshExe @(Get-SshArgs) -E $sshLog -t $target 'systemctl reboot 2>/dev/null || sudo systemctl reboot'
         $code = $LASTEXITCODE

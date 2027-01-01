@@ -359,7 +359,7 @@ const AlertDef kAlerts[] = {
     {"headset_restart", "bad", "headset", "Restart the Frame to finish installing the headset part",
      "Full colour won't look right until you do.", "", "", "I've restarted it"},
     {"headset_removed", "bad", "headset", "The headset part was removed from the Frame",
-     "Without it the picture has wrong colours. Install it again, or set Colour to Off.", "Go to the Headset page", "headset"},
+     "Without it the picture has wrong colours. Install it again, or set Colour to Off.", "Go to the Headset page", "headset", "It's installed"},
     {"headset_missing", "mild", "headset", "Have you installed the headset part?",
      "Without it the picture has wrong colours. It hasn't been installed from this PC yet.", "Go to the Headset page", "headset", "It's installed"},
     {"headset_old", "mild", "headset", "The headset part needs an update",
