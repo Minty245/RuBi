@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 static std::recursive_mutex mx;
-static int bad; __attribute__((destructor)) static void fin() { fprintf(stderr, "FAKE: %d problems\n", bad); }
+static int bad; __attribute__((destructor)) static void fin() { extern void last(); last(); fprintf(stderr, "FAKE: %d problems\n", bad); }
 #define BAD(...) do { bad++; fprintf(stderr, "FAKE: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 static void *lib() { static void *l = dlopen("/usr/lib/x86_64-linux-gnu/libvulkan.so.1", RTLD_NOW | RTLD_LOCAL); return l; }
 static PFN_vkGetInstanceProcAddr gipa() { static auto p = (PFN_vkGetInstanceProcAddr)dlsym(lib(), "vkGetInstanceProcAddr"); return p; }
@@ -23,7 +23,7 @@ struct Img { VkExtent3D e; VkFormat f; VkImageUsageFlags u; };
 static std::map<VkImage, Img> imgs; static std::map<VkImageView, VkImage> views;
 struct Pic { uint32_t w, h, pw, ph, crop; VkBuffer b; VkDeviceMemory m; uint8_t *p; VkDeviceSize off, range; std::string text; bool idr; };
 static std::map<uint32_t, Pic> pics; static uint32_t cur_q, n_pic; static uint8_t *bs; static VkDeviceMemory bs_mem; static VkBuffer bs_buf;
-struct Sps { uint32_t w, h, crop; }; static std::map<uintptr_t, Sps> pars; static Sps sps_now; static VkExtent2D sess;
+struct Sps { uint32_t w, h, crop, quality; }; static std::map<uintptr_t, Sps> pars; static Sps sps_now; static uint32_t quality_now, n_rate; static VkExtent2D sess;
 static int refuse_wide() { return env("FAKE_REFUSE"); }
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *c, const VkAllocationCallbacks *a, VkInstance *o) { auto r = ((PFN_vkCreateInstance)gipa()(nullptr, "vkCreateInstance"))(c, a, o); I = *o; return r; }
@@ -32,7 +32,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice p, const VkD
 	std::vector<const char *> e; for (uint32_t i = 0; i < c->enabledExtensionCount; i++) if (!strstr(c->ppEnabledExtensionNames[i], "video")) e.push_back(c->ppEnabledExtensionNames[i]);
 	VkDeviceCreateInfo d = *c; d.enabledExtensionCount = e.size(); d.ppEnabledExtensionNames = e.data(); auto r = R(vkCreateDevice)(p, &d, a, o); D = *o; P = p; return r;
 }
-static VKAPI_ATTR VkResult VKAPI_CALL Caps(VkPhysicalDevice, const VkVideoProfileInfoKHR *, VkVideoCapabilitiesKHR *c) { c->maxCodedExtent = {8192, 4352}; c->minBitstreamBufferOffsetAlignment = 256; c->minBitstreamBufferSizeAlignment = 8; return VK_SUCCESS; }
+static VKAPI_ATTR VkResult VKAPI_CALL Caps(VkPhysicalDevice, const VkVideoProfileInfoKHR *, VkVideoCapabilitiesKHR *c) { c->maxCodedExtent = {8192, 4352}; c->minBitstreamBufferOffsetAlignment = 256; c->minBitstreamBufferSizeAlignment = 8; for (auto *b = (VkBaseOutStructure *)c->pNext; b; b = b->pNext) if (b->sType == VK_STRUCTURE_TYPE_VIDEO_ENCODE_CAPABILITIES_KHR) ((VkVideoEncodeCapabilitiesKHR *)b)->maxQualityLevels = 4; return VK_SUCCESS; }
 static VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice d, const VkImageCreateInfo *c, const VkAllocationCallbacks *a, VkImage *o)
 {
 	std::lock_guard<std::recursive_mutex> l(mx);
@@ -60,12 +60,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateSession(VkDevice, const VkVideoSessi
 static VKAPI_ATTR void VKAPI_CALL DestroySession(VkDevice, VkVideoSessionKHR, const VkAllocationCallbacks *) {}
 static VKAPI_ATTR VkResult VKAPI_CALL CreateParams(VkDevice, const VkVideoSessionParametersCreateInfoKHR *c, const VkAllocationCallbacks *, VkVideoSessionParametersKHR *o)
 {
-	std::lock_guard<std::recursive_mutex> l(mx); static uintptr_t k = 0x2222; auto h = (const VkVideoEncodeH265SessionParametersCreateInfoKHR *)c->pNext; auto &s = h->pParametersAddInfo->pStdSPSs[0];
+	std::lock_guard<std::recursive_mutex> l(mx); static uintptr_t k = 0x2222; uint32_t ql = 0; auto *cb = (const VkBaseInStructure *)c->pNext; if (cb->sType == VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUALITY_LEVEL_INFO_KHR) { ql = ((const VkVideoEncodeQualityLevelInfoKHR *)cb)->qualityLevel; cb = cb->pNext; } auto h = (const VkVideoEncodeH265SessionParametersCreateInfoKHR *)cb; auto &s = h->pParametersAddInfo->pStdSPSs[0];
 	if (refuse_wide() && s.flags.conformance_window_flag) return VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR;
 	if (s.pic_width_in_luma_samples > sess.width || s.pic_height_in_luma_samples > sess.height) BAD("stream %ux%u bigger than the session", s.pic_width_in_luma_samples, s.pic_height_in_luma_samples);
-	*o = (VkVideoSessionParametersKHR)k++; pars[(uintptr_t)*o] = {s.pic_width_in_luma_samples, s.pic_height_in_luma_samples, s.flags.conformance_window_flag ? s.conf_win_right_offset * 2 : 0}; return VK_SUCCESS;
+	*o = (VkVideoSessionParametersKHR)k++; pars[(uintptr_t)*o] = {s.pic_width_in_luma_samples, s.pic_height_in_luma_samples, s.flags.conformance_window_flag ? s.conf_win_right_offset * 2 : 0, ql}; return VK_SUCCESS;
 }
-static VKAPI_ATTR void VKAPI_CALL DestroyParams(VkDevice, VkVideoSessionParametersKHR, const VkAllocationCallbacks *) {}
+static VKAPI_ATTR void VKAPI_CALL DestroyParams(VkDevice, VkVideoSessionParametersKHR p, const VkAllocationCallbacks *) { std::lock_guard<std::recursive_mutex> l(mx); if (!pars.erase((uintptr_t)p)) BAD("destroys parameters that don't exist"); }
 static VKAPI_ATTR VkResult VKAPI_CALL GetParams(VkDevice, const VkVideoEncodeSessionParametersGetInfoKHR *, VkVideoEncodeSessionParametersFeedbackInfoKHR *, size_t *n, void *p) { if (p) memset(p, 0x40, *n); else *n = 87; return VK_SUCCESS; }
 static VKAPI_ATTR VkResult VKAPI_CALL CreateQP(VkDevice d, const VkQueryPoolCreateInfo *c, const VkAllocationCallbacks *a, VkQueryPool *o) { if (c->queryType == VK_QUERY_TYPE_VIDEO_ENCODE_FEEDBACK_KHR) { *o = (VkQueryPool)0x5150; return VK_SUCCESS; } return R(vkCreateQueryPool)(d, c, a, o); }
 static VKAPI_ATTR void VKAPI_CALL DestroyQP(VkDevice d, VkQueryPool q, const VkAllocationCallbacks *a) { if (q != (VkQueryPool)0x5150) R(vkDestroyQueryPool)(d, q, a); }
@@ -73,20 +73,26 @@ static VKAPI_ATTR void VKAPI_CALL ResetQP(VkDevice, VkQueryPool, uint32_t, uint3
 static VKAPI_ATTR void VKAPI_CALL BeginQ(VkCommandBuffer, VkQueryPool, uint32_t q, VkQueryControlFlags) { std::lock_guard<std::recursive_mutex> l(mx); cur_q = q; }
 static VKAPI_ATTR void VKAPI_CALL EndQ(VkCommandBuffer, VkQueryPool, uint32_t) {}
 static void slot(const VkVideoReferenceSlotInfoKHR *s, const char *what) { if (!s || !s->pPictureResource) return; auto &r = *s->pPictureResource; if (r.codedExtent.width != sps_now.w || r.codedExtent.height != sps_now.h) BAD("%s slot %d is %ux%u, stream %ux%u", what, s->slotIndex, r.codedExtent.width, r.codedExtent.height, sps_now.w, sps_now.h); auto i = imgs[views[r.imageViewBinding]]; if (i.e.width < r.codedExtent.width) BAD("%s picture too narrow", what); }
-static uint32_t rc_now[3], rc_said;   // mode, maximum, average in force: a begin has to repeat what the last control set
+static uint32_t rc_now[6], rc_said;   // mode, maximum, average, picture limit, frame rate x 1000, buffer in force: a begin has to repeat what the last control set
 static bool rc_of(const void *n, uint32_t *o)
 {
 	for (auto *b = (const VkBaseInStructure *)n; b; b = b->pNext) if (b->sType == VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_INFO_KHR) {
 		auto *r = (const VkVideoEncodeRateControlInfoKHR *)b;
-		o[0] = (uint32_t)r->rateControlMode; o[1] = (uint32_t)r->pLayers[0].maxBitrate; o[2] = (uint32_t)r->pLayers[0].averageBitrate; return true;
+		o[0] = (uint32_t)r->rateControlMode; o[1] = (uint32_t)r->pLayers[0].maxBitrate; o[2] = (uint32_t)r->pLayers[0].averageBitrate; auto *y = (const VkVideoEncodeH265RateControlLayerInfoKHR *)r->pLayers[0].pNext; o[3] = y && y->useMaxFrameSize ? y->maxFrameSize.framePSize : 0; o[4] = (uint32_t)(r->pLayers[0].frameRateNumerator * 1000ull / r->pLayers[0].frameRateDenominator); o[5] = r->virtualBufferSizeInMs; return true;
 	}
 	return false;
 }
-static VKAPI_ATTR void VKAPI_CALL BeginV(VkCommandBuffer, const VkVideoBeginCodingInfoKHR *b) { std::lock_guard<std::recursive_mutex> l(mx); sps_now = pars[(uintptr_t)b->videoSessionParameters]; uint32_t x[3]; if (rc_said && rc_of(b->pNext, x) && memcmp(x, rc_now, 12)) { bad++; fprintf(stderr, "FAKE: the begin call repeats a different rate control\n"); }; for (uint32_t i = 0; i < b->referenceSlotCount; i++) slot(&b->pReferenceSlots[i], "begin"); }
+void last() { fprintf(stderr, "FAKE: end: %u rate updates, %u Mbps, limit %u KB, %u fps, buffer %u ms, quality %u, %zu parameter sets left\n", n_rate, rc_now[2] / 1000000, rc_now[3] / 8000, rc_now[4] / 1000, rc_now[5], quality_now, pars.size()); }
+static VKAPI_ATTR void VKAPI_CALL BeginV(VkCommandBuffer, const VkVideoBeginCodingInfoKHR *b) { std::lock_guard<std::recursive_mutex> l(mx); sps_now = pars[(uintptr_t)b->videoSessionParameters]; uint32_t x[6]; if (rc_said && rc_of(b->pNext, x) && memcmp(x, rc_now, 12)) { bad++; fprintf(stderr, "FAKE: the begin call repeats a different rate control\n"); }; for (uint32_t i = 0; i < b->referenceSlotCount; i++) slot(&b->pReferenceSlots[i], "begin"); }
 static VKAPI_ATTR void VKAPI_CALL ControlV(VkCommandBuffer, const VkVideoCodingControlInfoKHR *i)
 {
 	std::lock_guard<std::recursive_mutex> l(mx);
-	if (!rc_of(i->pNext, rc_now)) return;
+	if (i->flags & VK_VIDEO_CODING_CONTROL_RESET_BIT_KHR) quality_now = 0;
+	if (!i->flags) BAD("a control call that controls nothing");
+	for (auto *b = (const VkBaseInStructure *)i->pNext; b; b = b->pNext) if (b->sType == VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUALITY_LEVEL_INFO_KHR) { if (!(i->flags & 4)) BAD("quality level without its flag"); quality_now = ((const VkVideoEncodeQualityLevelInfoKHR *)b)->qualityLevel; }
+	const bool has = rc_of(i->pNext, rc_now); if (has != !!(i->flags & 2)) BAD("rate control and its flag disagree");
+	if (!has) return;
+	n_rate++;
 	if (rc_now[0] == VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR && rc_now[1] != rc_now[2]) BAD("constant bitrate with maximum %u, average %u", rc_now[1], rc_now[2]);
 	if (rc_said++ < 1) fprintf(stderr, "FAKE: %s bitrate\n", rc_now[0] == VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR ? "constant" : "variable");
 }
@@ -98,6 +104,7 @@ static VKAPI_ATTR void VKAPI_CALL Encode(VkCommandBuffer c, const VkVideoEncodeI
 {
 	std::lock_guard<std::recursive_mutex> l(mx); auto h = (const VkVideoEncodeH265PictureInfoKHR *)e->pNext; Pic &p = pics[cur_q];
 	const uint32_t w = e->srcPictureResource.codedExtent.width, hh = e->srcPictureResource.codedExtent.height; VkImage im = views[e->srcPictureResource.imageViewBinding]; auto &i = imgs[im];
+	if (quality_now != sps_now.quality) BAD("quality level %u with parameters for %u", quality_now, sps_now.quality);
 	if (w != sps_now.w || hh != sps_now.h) BAD("picture %ux%u, stream %ux%u", w, hh, sps_now.w, sps_now.h);
 	if (i.e.width < w || i.e.height < hh) BAD("source %ux%u smaller than %ux%u", i.e.width, i.e.height, w, hh);
 	if (e->dstBufferOffset % 256 || e->dstBufferRange % 8) BAD("offset %llu range %llu", (unsigned long long)e->dstBufferOffset, (unsigned long long)e->dstBufferRange);

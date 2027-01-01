@@ -39,13 +39,30 @@ FROM=1 t "the wide stream is refused" -1 1088 4 2 $R FAKE_REFUSE=1
 t "the encoder's bytes start later in the slot" 5 768 3 0 $R FAKE_OFFSET=512
 t "one picture handed over undrawn" "" 768 5 0 $R BLANK=2
 $T/verify $T/out 0 1 5 $T/atlas768 768 | sed 's/^/  /'; $T/verify $T/out 2 2 6 $T/atlas768 768 | sed 's/^/  /' || true; $T/verify $T/out 3 4 5 $T/atlas768 768 | sed 's/^/  /'
-# 4 restarts a second for good: back to Steam Link's own picture, until the headset reconnects (2 s without pictures)
-t "the headset can't show it: restart after restart, then it reconnects" "" 768 30 1 $R "PACE=230 GAP=27"
-$T/verify $T/out 0 12 5 $T/atlas768 768 >/dev/null && $T/verify $T/out 25 26 -1 $T/atlas768 768 >/dev/null && $T/verify $T/out 27 29 5 $T/atlas768 768 | tail -1 | sed 's/^/  /' || { echo "  WRONG"; fails=$((fails+1)); }
+# (the one picture at each switch is drawn before the new stream header: wrong colours on the way out, plain on the way back)
+# 3 restarts a second for good: back to Steam Link's own picture after 8 s, until the headset reconnects (2 s without pictures)
+LOGF="times\|own 4:2:0" t "the headset can't show it: restart after restart, then it reconnects" "" 768 30 1 $R "PACE=350 GAP=27"
+N=$(sed -n 's/.*restarted the stream \([0-9]*\) times.*/\1/p' $T/home/.local/share/RuBi/logs/rubi.log); N=${N:-99}
+[ $N -lt 26 ] && ! $T/verify $T/out 0 $((N-1)) 5 $T/atlas768 768 | grep -q "WRONG\|missing" && ! $T/verify $T/out $((N+1)) 26 -1 $T/atlas768 768 | grep -q "WRONG\|missing" && ! $T/verify $T/out 28 29 5 $T/atlas768 768 | grep -q "WRONG\|missing" && echo "  back to stock at picture $N, packed again after the reconnect" || { echo "  WRONG"; fails=$((fails+1)); }
 # a headset that is still connecting: restarts at every picture for a moment, no reason to give up
 t "a burst of restarts while the headset connects" 5 768 14 1 $R A=1
 # constant bitrate: no filler left in what Steam Link gets (60000 + n bytes of picture, 256 of marker)
 t "constant bitrate's filler" 5 768 9 4 $R A=1
 for i in 0 1 2 3 4 5 6 7 8; do [ "$(stat -c %s $T/out/pic$i.hevc)" = $((60256 + i)) ] || { echo "  WRONG: picture $i has $(stat -c %s $T/out/pic$i.hevc) bytes"; fails=$((fails+1)); }; done
 t "rate_control=vbr" 5 768 3 0 $R A=1 "rate_control=vbr"
+# what the encoder was told at the end, and how often ("end:" line of the stand-in)
+e() { local x; x=$(grep "FAKE: end:" $T/err); for w in "$@"; do [[ "$x" == *"$w"* ]] || { echo "  WRONG: expected '$w' in: $x"; fails=$((fails+1)); }; done; }
+LOGF=settings
+t "rate updates only when something changes" 5 768 30 0 $R A=1; e "quality 0" "0 parameter sets left"; u=$(sed -n 's/.*end: \([0-9]*\) rate.*/\1/p' $T/err); [ "$u" -le 12 ] || { echo "  WRONG: $u updates for 30 pictures"; fails=$((fails+1)); }
+t "rate_updates=every, no limit: as Steam Link sends them" 5 768 30 0 $R A=1 $'rate_updates=every\npicture_cap=0'; e "30 rate updates" "limit 0 KB" "buffer 9 ms"
+t "Steam Link drops its bitrate: passed on at once" 5 768 12 0 $R DROP=11; e "120 Mbps"
+t "multiplier=1.5" 5 768 6 0 $R "PACE=100" "multiplier=1.5"; e ", 29"
+t "multiplier=5: held to 2" 5 768 6 0 $R "PACE=100" "multiplier=5"; e ", 39"
+t "multiplier with mode=off" -1 768 6 0 $R "PACE=100" $'mode=off\nmultiplier=1.5'; e "292 Mbps" "limit 0 KB" "buffer 9 ms"
+t "quality=balanced, with restarts" 5 768 9 4 $R A=1 "quality=balanced"; e "quality 1," "0 parameter sets left"
+export LIVESET=$'quality=high\nmultiplier=1.2\npicture_cap=0'
+t "settings changed during the stream" 5 768 16 0 $R "PACE=200 LIVE=3"; e "quality 3," "limit 0 KB"
+export LIVESET="quality=speed"
+t "quality back to speed during the stream" 5 768 16 0 $R "PACE=200 LIVE=3" "quality=quality"; e "quality 0,"
+t "a headset that can't show it, at another quality level" "" 768 30 1 $R "PACE=350" "quality=quality"; e "quality 0," "0 parameter sets left"
 echo "RESULT: $([ $fails = 0 ] && echo PASS || echo "FAIL ($fails)")"; exit $fails
