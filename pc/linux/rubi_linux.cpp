@@ -15,7 +15,8 @@
 // Anything unexpected leaves Steam Link's own picture: a size that doesn't fit is never touched, and a single picture that
 // couldn't be packed is sent as plain 4:2:0 and marked as such.
 //
-// Settings: ~/.local/share/RuBi/settings.txt, "mode=444f" (default) or "mode=off", read whenever a stream starts.
+// Settings: ~/.local/share/RuBi/settings.txt, "mode=444f" (default) or "mode=off", "picture_cap=20" (see Cap), read whenever
+// a stream starts.
 // Off switch: a file /tmp/rubi_off when SteamVR starts. Log: ~/.local/share/RuBi/logs/rubi.log (sizes and timings only; no
 // picture, account or address).
 // SPDX-License-Identifier: MIT
@@ -88,13 +89,20 @@ static void open_log()
 	if (d.empty()) return;
 	const std::string l = d + "/logs", f = l + "/rubi.log";
 	mkdir(l.c_str(), 0755);
+	for (int i = 4; i > 1; i--) rename((l + "/rubi.previous" + (i > 2 ? std::to_string(i - 1) : "") + ".log").c_str(), (l + "/rubi.previous" + std::to_string(i) + ".log").c_str());
 	rename(f.c_str(), (l + "/rubi.previous.log").c_str());
 	g_log = open(f.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
 }
 
+// How big one picture may get, in ms of the stream's bitrate (20 = 500 KB at 200 Mbps); 0 = no limit. AMD's encoder otherwise
+// goes up to 1.8 MB now and then (seen on an RX 9070 XT), and the headset then takes up to 45 ms for that picture.
+static int g_cap_ms = 20;
+static int g_cap_now = 0;      // the one the encoder has
+
 // true unless settings.txt says mode=off. Only one layout exists here so far, so every other mode means 4:4:4 Foveated.
 static bool full_colour_wanted()
 {
+	g_cap_ms = 20;
 	const std::string d = data_dir();
 	FILE *f = d.empty() ? nullptr : fopen((d + "/settings.txt").c_str(), "re");
 	if (!f) return true;
@@ -103,6 +111,8 @@ static bool full_colour_wanted()
 	while (fgets(l, sizeof l, f)) {
 		char v[32];
 		if (sscanf(l, " mode = %31[A-Za-z0-9]", v) == 1) on = strcasecmp(v, "off") != 0;
+		int n;
+		if (sscanf(l, " picture_cap = %d", &n) == 1) g_cap_ms = n <= 0 ? 0 : std::min(std::max(n, 10), 200);
 	}
 	fclose(f);
 	return on;
@@ -141,23 +151,26 @@ static VkExtent2D g_session{};                                 // the encoder se
 static VkDeviceSize g_align = 256;                             // where a picture may start in the bitstream buffer
 static bool g_wanted = true;                                   // full colour, as of the last stream start
 static bool g_pack = true;                                     // the running stream is (or, before the first one, will be) packed
-static std::vector<uint32_t> g_refused;                        // widths the headset or the encoder didn't take
+static std::vector<uint32_t> g_refused;                        // widths the encoder didn't take
+static std::vector<uint32_t> g_cant;                           // widths the headset couldn't show; forgotten when it reconnects
+static double g_last_submit, g_resumed;                        // last picture; first one after a pause (or ever)
 static std::vector<double> g_starts;                           // recent packed stream starts
-static struct { int n, packed, plain, idr; double bytes, ms, ms_max, t; } g_s;
+static struct { int n, packed, plain, idr, starts; double bytes, big, ms, ms_max, t; } g_s;
 static struct {                                                // our one compute pass
 	bool tried = false, ok = false;
 	VkDescriptorSetLayout dsl = VK_NULL_HANDLE; VkPipelineLayout lay = VK_NULL_HANDLE; VkPipeline pipe = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE;
 	std::map<VkImage, VkDescriptorSet> sets;                   // one per encode picture: it's free again when Steam Link records for it
 } g_pass;
 
-static bool refused(uint32_t w) { return std::find(g_refused.begin(), g_refused.end(), w) != g_refused.end(); }
+static bool has(const std::vector<uint32_t> &v, uint32_t w) { return std::find(v.begin(), v.end(), w) != v.end(); }
+static bool refused(uint32_t w) { return has(g_refused, w) || has(g_cant, w); }
 
 // ---------------------------------------------------------------------------------------------- the functions we stand in for
 #define FUNCS(X) \
 	X(vkGetInstanceProcAddr) X(vkGetDeviceProcAddr) X(vkCreateDevice) X(vkDestroyDevice) X(vkGetPhysicalDeviceVideoCapabilitiesKHR) \
 	X(vkCreateImage) X(vkDestroyImage) X(vkCreateImageView) X(vkDestroyImageView) X(vkBindBufferMemory) X(vkDestroyBuffer) X(vkMapMemory) X(vkUnmapMemory) X(vkFreeMemory) \
 	X(vkCreateQueryPool) X(vkGetQueryPoolResults) X(vkUpdateDescriptorSets) X(vkBeginCommandBuffer) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) \
-	X(vkCmdPipelineBarrier2) X(vkCmdBeginQuery) X(vkQueueSubmit) X(vkCmdBeginVideoCodingKHR) X(vkCmdEncodeVideoKHR) \
+	X(vkCmdPipelineBarrier2) X(vkCmdBeginQuery) X(vkQueueSubmit) X(vkCmdBeginVideoCodingKHR) X(vkCmdControlVideoCodingKHR) X(vkCmdEncodeVideoKHR) \
 	X(vkCreateVideoSessionKHR) X(vkCreateVideoSessionParametersKHR) X(vkDestroyVideoSessionParametersKHR)
 #define X(n) static PFN_##n r_##n;
 FUNCS(X)
@@ -483,17 +496,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL w_vkCreateVideoSessionParametersKHR(VkDevi
 	bool go = false;
 	if (add && add->stdSPSCount == 1 && hc == c->pNext) {      // Steam Link sends one of each, straight behind the create info
 		std::lock_guard<std::mutex> l(g_mx);
+		g_s.starts++;
+		if (g_last_submit && now_ms() - g_last_submit > 1500) { g_cant.clear(); g_starts.clear(); }   // the headset reconnects: try again
 		const char *why = can_pack(add->pStdSPSs[0], p);
 		if (!why) {
-			// a headset that can't decode the picture makes Steam Link start the stream over and over: 10 starts within 3 s
-			// send this size back to Steam Link's own picture
+			// A headset that can't decode the picture makes Steam Link start the stream over and over, about 4 times a second: 10
+			// starts within 4 s send this size back to Steam Link's own picture. A (re)connecting headset makes it start over too, a
+			// dozen times within half a second until it's ready: those bursts count as one each, and not at all in the first 3 s.
 			const double t = now_ms();
-			g_starts.push_back(t);
+			if (g_resumed && t - g_resumed > 3000 && (g_starts.empty() || t - g_starts.back() >= 100)) g_starts.push_back(t);
 			if (g_starts.size() > 10) g_starts.erase(g_starts.begin());
-			if (g_starts.size() == 10 && t - g_starts[0] < 3000) {
-				g_refused.push_back(p.w);
+			if (g_starts.size() == 10 && t - g_starts[0] < 4000) {
+				g_cant.push_back(p.w);
 				g_starts.clear();
-				why = "Steam Link restarted the stream 10 times within 3 s, so the headset can't show it";
+				why = "Steam Link restarted the stream 10 times within 4 s, so the headset can't show it";
 			}
 		}
 		g_pack = go = !why;
@@ -501,7 +517,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL w_vkCreateVideoSessionParametersKHR(VkDevi
 		if (!said || told_w != p.w || told != why) {
 			said = true; told_w = p.w; told = why;
 			if (why) rubi_log("stream %ux%u: Steam Link's own 4:2:0 picture (%s)", p.w, p.h, why);
-			else rubi_log("stream %ux%u: 4:4:4 Foveated, side by side in %ux%u", p.w, p.h, p.w + p.e, p.h);
+			else rubi_log("stream %ux%u: 4:4:4 Foveated, side by side in %ux%u, pictures up to %d ms of the bitrate", p.w, p.h, p.w + p.e, p.h, g_cap_ms);
 		}
 	}
 	if (go) {
@@ -531,6 +547,31 @@ static VKAPI_ATTR void VKAPI_CALL w_vkDestroyVideoSessionParametersKHR(VkDevice 
 }
 
 static void widen(VkVideoPictureResourceInfoKHR &r, const Par &p) { if (r.codedExtent.width == p.w && r.codedExtent.height == p.h) r.codedExtent.width = p.w + p.e; }
+// Steam Link's rate control with a limit on a single picture's size (it leaves that open). Keyframes get half as much again.
+struct Cap {
+	VkVideoEncodeRateControlInfoKHR rc; std::vector<VkVideoEncodeRateControlLayerInfoKHR> l; std::vector<VkVideoEncodeH265RateControlLayerInfoKHR> h;
+	const void *make(const void *next, int ms)     // the pNext of a begin or control call; unchanged if it isn't what Steam Link usually sends
+	{
+		const VkVideoEncodeRateControlInfoKHR *in = (const VkVideoEncodeRateControlInfoKHR *)next;
+		if (!in || in->sType != VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_INFO_KHR || !in->layerCount || ms <= 0 ||
+		    !(in->rateControlMode & (VK_VIDEO_ENCODE_RATE_CONTROL_MODE_CBR_BIT_KHR | VK_VIDEO_ENCODE_RATE_CONTROL_MODE_VBR_BIT_KHR))) return next;
+		rc = *in;
+		l.assign(in->pLayers, in->pLayers + in->layerCount); h.resize(l.size());
+		for (size_t i = 0; i < l.size(); i++) {
+			const auto *x = (const VkVideoEncodeH265RateControlLayerInfoKHR *)l[i].pNext;
+			if (!x || x->sType != VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_RATE_CONTROL_LAYER_INFO_KHR || x->useMaxFrameSize) return next;
+			h[i] = *x;
+			// In bits, although Vulkan says bytes: Mesa (26.3) hands the number on as it is, and AMD's encoder counts this limit in
+			// bits. Should either change, the limit is just 8 times looser; the other way round it would ruin the picture.
+			const uint32_t bits = (uint32_t)std::min<uint64_t>(l[i].averageBitrate / 1000 * (uint64_t)ms, 1u << 30);
+			h[i].useMaxFrameSize = VK_TRUE;
+			h[i].maxFrameSize = {bits / 2 * 3, bits, bits};
+			l[i].pNext = &h[i];
+		}
+		rc.pLayers = l.data();
+		return &rc;
+	}
+};
 struct Slots {   // reference slots with the wider picture size
 	std::vector<VkVideoReferenceSlotInfoKHR> s; std::vector<VkVideoPictureResourceInfoKHR> r;
 	const VkVideoReferenceSlotInfoKHR *make(const VkVideoReferenceSlotInfoKHR *in, uint32_t n, const Par &p)
@@ -550,11 +591,22 @@ static VKAPI_ATTR void VKAPI_CALL w_vkCmdBeginVideoCodingKHR(VkCommandBuffer c, 
 		if (i != g_par.end()) p = i->second;
 		g_cmd[c].par = p;
 	}
-	if (!p.w) { r_vkCmdBeginVideoCodingKHR(c, b); return; }
 	Slots s;
 	VkVideoBeginCodingInfoKHR q = *b;
-	q.pReferenceSlots = s.make(b->pReferenceSlots, b->referenceSlotCount, p);
+	if (p.w) q.pReferenceSlots = s.make(b->pReferenceSlots, b->referenceSlotCount, p);
+	Cap cap;
+	q.pNext = cap.make(b->pNext, g_cap_now);                       // this call repeats the rate control in force
 	r_vkCmdBeginVideoCodingKHR(c, &q);
+}
+static VKAPI_ATTR void VKAPI_CALL w_vkCmdControlVideoCodingKHR(VkCommandBuffer c, const VkVideoCodingControlInfoKHR *i)
+{
+	VkVideoCodingControlInfoKHR q = *i;
+	Cap cap;
+	if (i->flags & VK_VIDEO_CODING_CONTROL_ENCODE_RATE_CONTROL_BIT_KHR) {
+		std::lock_guard<std::mutex> l(g_mx);
+		q.pNext = cap.make(i->pNext, g_cap_now = g_cmd[c].par.w ? g_cap_ms : 0);
+	}
+	r_vkCmdControlVideoCodingKHR(c, &q);
 }
 static VKAPI_ATTR void VKAPI_CALL w_vkCmdBeginQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q, VkQueryControlFlags f)
 {
@@ -626,7 +678,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL w_vkQueueSubmit(VkQueue q, uint32_t n, con
 		const double t = now_ms();
 		for (uint32_t i = 0; i < n; i++) for (uint32_t k = 0; k < s[i].commandBufferCount; k++) {
 			auto m = g_cmd.find(s[i].pCommandBuffers[k]);
-			if (m != g_cmd.end()) for (int x : m->second.encodes) g_shot[x].submit = t;
+			if (m == g_cmd.end() || m->second.encodes.empty()) continue;
+			for (int x : m->second.encodes) g_shot[x].submit = t;
+			if (!g_last_submit || t - g_last_submit > 1500) g_resumed = t;
+			g_last_submit = t;
 		}
 	}
 	return r_vkQueueSubmit(q, n, s, f);
@@ -671,8 +726,8 @@ static void stats(double now)   // caller holds g_mx
 	if (!g_s.t) g_s.t = now;
 	if (now - g_s.t < 10000) return;
 	const double s = (now - g_s.t) / 1000;
-	if (g_s.n) rubi_log("last %.0f s: %.1f fps, %.1f Mbps, encode %.2f ms avg %.2f max, %d in full colour, %d plain%s, %d keyframes", s, g_s.n / s, g_s.bytes * 8e-6 / s, g_s.ms / g_s.n, g_s.ms_max,
-	                    g_s.packed, g_s.plain, g_s.packed + g_s.plain < g_s.n ? " (and Steam Link's own)" : "", g_s.idr);
+	if (g_s.n) rubi_log("last %.0f s: %.1f fps, %.1f Mbps, encode %.2f ms avg %.2f max, biggest picture %.0f KB, %d in full colour, %d plain%s, %d keyframes, %d stream starts", s, g_s.n / s, g_s.bytes * 8e-6 / s, g_s.ms / g_s.n, g_s.ms_max,
+	                    g_s.big / 1000, g_s.packed, g_s.plain, g_s.packed + g_s.plain < g_s.n ? " (and Steam Link's own)" : "", g_s.idr, g_s.starts);
 	g_s = {}; g_s.t = now;
 }
 template <class T> static void patch_result(T *v, Shot &s, double now)   // Steam Link reads: [offset] [bytes] ... status
@@ -692,7 +747,7 @@ template <class T> static void patch_result(T *v, Shot &s, double now)   // Stea
 	}
 	if (s.counted) return;
 	s.counted = true;
-	g_s.n++; g_s.bytes += (double)v[ib];
+	g_s.n++; g_s.bytes += (double)v[ib]; g_s.big = std::max(g_s.big, (double)v[ib]);
 	if (s.submit) { const double ms = now - s.submit; g_s.ms += ms; g_s.ms_max = std::max(g_s.ms_max, ms); }
 	if (s.mode == 5) g_s.packed++; else if (s.mode == 6) g_s.plain++;
 	stats(now);

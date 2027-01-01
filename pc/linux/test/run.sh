@@ -39,6 +39,10 @@ FROM=1 t "the wide stream is refused" -1 1088 4 2 $R FAKE_REFUSE=1
 t "the encoder's bytes start later in the slot" 5 768 3 0 $R FAKE_OFFSET=512
 t "one picture handed over undrawn" "" 768 5 0 $R BLANK=2
 $T/verify $T/out 0 1 5 $T/atlas768 768 | sed 's/^/  /'; $T/verify $T/out 2 2 6 $T/atlas768 768 | sed 's/^/  /' || true; $T/verify $T/out 3 4 5 $T/atlas768 768 | sed 's/^/  /'
-t "the headset can't show it: restart after restart" "" 768 14 1 $R A=1
-$T/verify $T/out 0 8 5 $T/atlas768 768 >/dev/null && $T/verify $T/out 10 13 -1 $T/atlas768 768 | tail -1 | sed 's/^/  /' || fails=$((fails+1))
+# 4 restarts a second for good: back to Steam Link's own picture, until the headset reconnects (2 s without pictures)
+t "the headset can't show it: restart after restart, then it reconnects" "" 768 30 1 $R "PACE=230 GAP=27"
+$T/verify $T/out 0 12 5 $T/atlas768 768 >/dev/null && $T/verify $T/out 25 26 -1 $T/atlas768 768 >/dev/null && $T/verify $T/out 27 29 5 $T/atlas768 768 | tail -1 | sed 's/^/  /' || { echo "  WRONG"; fails=$((fails+1)); }
+# a headset that is still connecting: restarts at every picture for a moment, no reason to give up
+t "a burst of restarts while the headset connects" 5 768 14 1 $R A=1
+t "no limit on a picture's size" 5 768 3 0 $R A=1 "picture_cap=0"
 echo "RESULT: $([ $fails = 0 ] && echo PASS || echo "FAIL ($fails)")"; exit $fails

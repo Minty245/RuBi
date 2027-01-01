@@ -4,6 +4,8 @@ Up to 0.4.0 this project was called Steam Link Full Colour (SLFC).
 
 - **Unreleased, Linux (test)**: a SteamVR driver for Linux (`pc/linux`), 4:4:4 Foveated with HEVC on AMD, side by side because AMD's
   encoder stops at 4352 rows. Needs headset layer v7.39. No app yet: settings.txt and scripts. `build-linux.sh` builds it.
+  First run on a real PC and Frame (RX 9070 XT): works. Since then: single pictures are limited to 20 ms of the bitrate
+  (`picture_cap`), and restarts while the headset connects no longer switch full colour off.
 - **1.1.2**: the **uninstaller also removes the headset part** from the Frame over SSH, along with this PC's sign-in key. It asks
   first, and if the Frame can't be reached you can try again, remove only the PC part, or cancel. Fixes *Remove from the
   Frame* saying "Headset part removed" when it never reached the Frame, and the headset install saying it worked with a

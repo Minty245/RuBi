@@ -73,8 +73,21 @@ static VKAPI_ATTR void VKAPI_CALL ResetQP(VkDevice, VkQueryPool, uint32_t, uint3
 static VKAPI_ATTR void VKAPI_CALL BeginQ(VkCommandBuffer, VkQueryPool, uint32_t q, VkQueryControlFlags) { std::lock_guard<std::recursive_mutex> l(mx); cur_q = q; }
 static VKAPI_ATTR void VKAPI_CALL EndQ(VkCommandBuffer, VkQueryPool, uint32_t) {}
 static void slot(const VkVideoReferenceSlotInfoKHR *s, const char *what) { if (!s || !s->pPictureResource) return; auto &r = *s->pPictureResource; if (r.codedExtent.width != sps_now.w || r.codedExtent.height != sps_now.h) BAD("%s slot %d is %ux%u, stream %ux%u", what, s->slotIndex, r.codedExtent.width, r.codedExtent.height, sps_now.w, sps_now.h); auto i = imgs[views[r.imageViewBinding]]; if (i.e.width < r.codedExtent.width) BAD("%s picture too narrow", what); }
-static VKAPI_ATTR void VKAPI_CALL BeginV(VkCommandBuffer, const VkVideoBeginCodingInfoKHR *b) { std::lock_guard<std::recursive_mutex> l(mx); sps_now = pars[(uintptr_t)b->videoSessionParameters]; for (uint32_t i = 0; i < b->referenceSlotCount; i++) slot(&b->pReferenceSlots[i], "begin"); }
-static VKAPI_ATTR void VKAPI_CALL ControlV(VkCommandBuffer, const VkVideoCodingControlInfoKHR *) {}
+static uint32_t rc_now[3], rc_said;   // I, P, average in force: a begin has to repeat what the last control set
+static bool rc_of(const void *n, uint32_t *o)
+{
+	for (auto *b = (const VkBaseInStructure *)n; b; b = b->pNext) if (b->sType == VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_INFO_KHR) {
+		auto *r = (const VkVideoEncodeRateControlInfoKHR *)b; auto *h = (const VkVideoEncodeH265RateControlLayerInfoKHR *)r->pLayers[0].pNext;
+		o[0] = h->useMaxFrameSize ? h->maxFrameSize.frameISize : 0; o[1] = h->useMaxFrameSize ? h->maxFrameSize.framePSize : 0; o[2] = (uint32_t)r->pLayers[0].averageBitrate; return true;
+	}
+	return false;
+}
+static VKAPI_ATTR void VKAPI_CALL BeginV(VkCommandBuffer, const VkVideoBeginCodingInfoKHR *b) { std::lock_guard<std::recursive_mutex> l(mx); sps_now = pars[(uintptr_t)b->videoSessionParameters]; uint32_t x[3]; if (rc_said && rc_of(b->pNext, x) && memcmp(x, rc_now, 12)) { bad++; fprintf(stderr, "FAKE: the begin call repeats a different rate control\n"); }; for (uint32_t i = 0; i < b->referenceSlotCount; i++) slot(&b->pReferenceSlots[i], "begin"); }
+static VKAPI_ATTR void VKAPI_CALL ControlV(VkCommandBuffer, const VkVideoCodingControlInfoKHR *i)
+{
+	std::lock_guard<std::recursive_mutex> l(mx);
+	if (rc_of(i->pNext, rc_now) && rc_said++ < 1) fprintf(stderr, "FAKE: picture limit: keyframes %u, others %u bits at %u bit/s\n", rc_now[0], rc_now[1], rc_now[2]);
+}
 static VKAPI_ATTR void VKAPI_CALL EndV(VkCommandBuffer, const VkVideoEndCodingInfoKHR *) {}
 static VKAPI_ATTR VkResult VKAPI_CALL Map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize s, VkMemoryMapFlags f, void **p) { auto r = R(vkMapMemory)(d, m, o, s, f, p); if (m == bs_mem) bs = (uint8_t *)*p - o; return r; }
 static VKAPI_ATTR VkResult VKAPI_CALL BindB(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { std::lock_guard<std::recursive_mutex> l(mx); if (b == bs_buf) bs_mem = m; return R(vkBindBufferMemory)(d, b, m, o); }
